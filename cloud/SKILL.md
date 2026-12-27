@@ -5,7 +5,7 @@ description: Make a finished motion graphics video with Sipic from a reference v
 
 # Make a video with Sipic
 
-The Sipic connector does the work. If its tools are not available, tell the user to open the Sipic plugin in Claude's settings, press Connect and sign in, then stop.
+The Sipic connector does the work. If its tools are not available, tell the user to open the Sipic plugin in Claude's settings, press Connect, then Allow, then stop.
 
 1. Find three things in the user's message: a **reference video** (link or uploaded file), a **product** (website link, files, or a description) and any **wishes** (message, length, voice, language, shape). For example: `/sipic https://youtube.com/watch?v=… https://myproduct.com 30 seconds, for shop owners`. Wishes are optional. If either is missing, ask for both in one short message. A reference is optional if the user has none.
 2. Create a project with `create_project`.

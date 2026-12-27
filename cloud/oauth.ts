@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import type { OAuthServerProvider, AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import { InvalidClientMetadataError, InvalidGrantError, InvalidTargetError, InvalidTokenError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthClientInformationFull, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { all, hash, now, one, random, run, sessionUser, sign } from './db.ts';
+import { GUESTS, all, hash, now, one, random, run, sessionUser, sign } from './db.ts';
 import { consentPage } from './pages.ts';
 
 const HOUR = 3600, REFRESH = 90 * 86400;
@@ -26,8 +26,8 @@ export function provider(base: string, cookie: (r: any) => string | undefined): 
     },
     async authorize(client: OAuthClientInformationFull, p: AuthorizationParams, res: Response) {
       okTarget(p.resource); const user = sessionUser(cookie(res.req));
-      if (!user) { const q = new URLSearchParams({ client_id: client.client_id, redirect_uri: p.redirectUri, response_type: 'code', code_challenge: p.codeChallenge, code_challenge_method: 'S256', ...(p.state ? { state: p.state } : {}), ...(p.scopes?.length ? { scope: p.scopes.join(' ') } : {}), resource }); res.redirect(303, `/signin?next=${encodeURIComponent(`/authorize?${q}`)}`); return; }
-      const box = Buffer.from(JSON.stringify({ u: user.id, c: client.client_id, r: p.redirectUri, k: p.codeChallenge, s: p.state, e: now() + 600 })).toString('base64url');
+      if (!user && !GUESTS) { const q = new URLSearchParams({ client_id: client.client_id, redirect_uri: p.redirectUri, response_type: 'code', code_challenge: p.codeChallenge, code_challenge_method: 'S256', ...(p.state ? { state: p.state } : {}), ...(p.scopes?.length ? { scope: p.scopes.join(' ') } : {}), resource }); res.redirect(303, `/signin?next=${encodeURIComponent(`/authorize?${q}`)}`); return; }
+      const box = Buffer.from(JSON.stringify({ u: user?.id ?? '', c: client.client_id, r: p.redirectUri, k: p.codeChallenge, s: p.state, e: now() + 600 })).toString('base64url');
       res.send(consentPage(user, client.client_name ?? 'Claude', new URL(p.redirectUri).hostname, `${box}.${sign(`consent:${box}`)}`));
     },
     async challengeForAuthorizationCode(client, code) { const c = one('SELECT * FROM codes WHERE hash=? AND client=? AND expires>?', hash(code), client.client_id, now()); if (!c) throw new InvalidGrantError('This sign-in has expired. Connect again.'); return c.challenge; },

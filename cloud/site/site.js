@@ -17,7 +17,7 @@ $$('[data-voice]').forEach((b) => b.addEventListener('click', () => { const same
 
 /* Signed in */
 $$('[data-del]').forEach((b) => { let armed; b.addEventListener('click', async () => { if (!armed) { armed = b.textContent; b.textContent = 'Press again to confirm'; setTimeout(() => { if (armed) { b.textContent = armed; armed = undefined; } }, 4000); return; } b.disabled = true; try { await call('DELETE', b.dataset.del); location.href = b.dataset.to || location.pathname; } catch (x) { say(x.message); b.disabled = false; } }); });
-$('#bye')?.addEventListener('submit', async (e) => { e.preventDefault(); try { await call('DELETE', '/api/account', { password: e.target.elements.password.value }); location.href = '/'; } catch (x) { say(x.message); } });
+$('#bye')?.addEventListener('submit', async (e) => { e.preventDefault(); try { await call('DELETE', '/api/account', { password: e.target.elements.password?.value }); location.href = '/'; } catch (x) { say(x.message); } });
 const P = $('[data-project]');
 if (P) {
   const slug = P.dataset.project, job = $('#job');

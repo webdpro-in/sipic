@@ -1,9 +1,11 @@
 #!/bin/sh
 # Runs the hosted service on this computer and opens it to the internet through ngrok.
-#   cloud/home.sh start sipic.example.com   |   stop   |   status   |   invite
+#   cloud/home.sh start sipic.example.com [none|invite|open]   |   stop   |   status   |   invite
 set -e
 cd "$(dirname "$0")/.."; run=cache/home; mkdir -p "$run"; [ -n "$2" ] && echo "$2" > "$run/domain"
 SIPIC_DOMAIN=$(cat "$run/domain" 2>/dev/null || true); [ -n "$SIPIC_DOMAIN" ] || { echo "Give the public address: cloud/home.sh start sipic.example.com"; exit 1; }; export SIPIC_DOMAIN
+# How people get in: "none" (no sign-in), "invite" or "open". Remembered between starts.
+[ -n "$3" ] && echo "$3" > "$run/signup"; SIPIC_SIGNUP=$(cat "$run/signup" 2>/dev/null || echo invite); export SIPIC_SIGNUP
 dc() { docker compose -f cloud/compose.yml -f cloud/compose.tunnel.yml "$@"; }
 alive() { [ -f "$run/ngrok.pid" ] && kill -0 "$(cat "$run/ngrok.pid")" 2>/dev/null; }
 case "$1" in

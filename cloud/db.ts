@@ -33,10 +33,15 @@ export async function checkPassword(email: string, p: string): Promise<User | un
   const u = one<User>('SELECT * FROM users WHERE email=?', email), [s, k] = (u?.pass ?? DUMMY).split(':').map((x) => Buffer.from(x, 'base64'));
   return crypto.timingSafeEqual(await scrypt(p, s), k) ? u : undefined;
 }
+/** Without sign-in, everyone who connects gets a private space of their own; nobody has to type anything. */
+export const GUESTS = process.env.SIPIC_SIGNUP === 'none', isGuest = (u: { email: string }) => u.email.endsWith('@guest');
+export async function newGuest() { const id = crypto.randomBytes(9).toString('hex'); run('INSERT INTO users VALUES(?,?,?,?,?,NULL)', id, `${id}@guest`, 'Guest', await hashPassword(random()), now()); fs.mkdirSync(workspace(id), { recursive: true, mode: 0o700 }); return id; }
 export function newSession(user: string) { const t = random(); run('INSERT INTO sessions VALUES(?,?,?)', hash(t), user, now() + 30 * 86400); return t; }
 export const sessionUser = (t?: string) => (t ? one<User>('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=? AND s.expires>?', hash(t), now()) : undefined);
 export function sweep() { const n = now(); run('DELETE FROM sessions WHERE expires<?', n); run('DELETE FROM codes WHERE expires<?', n); run('DELETE FROM tokens WHERE expires<?', n); run('DELETE FROM resets WHERE expires<?', n); run('DELETE FROM clients WHERE created<? AND id NOT IN (SELECT client FROM tokens)', n - 7 * 86400); }
 export const workspace = (id: string) => path.join(DATA, 'accounts', id);
+/** Guest spaces that no Claude and no browser has used for 90 days. */
+export const idleGuests = () => all<{ id: string }>("SELECT id FROM users WHERE email LIKE '%@guest' AND created<? AND id NOT IN (SELECT user FROM tokens) AND id NOT IN (SELECT user FROM sessions) AND id NOT IN (SELECT user FROM usage WHERE at>?)", now() - 90 * 86400, now() - 90 * 86400).map((u) => u.id);
 /** One key for signing file links and forms, made on first start. */
 const kf = path.join(DATA, 'signing-key'); if (!fs.existsSync(kf)) fs.writeFileSync(kf, random(48), { mode: 0o600 });
 const KEY = fs.readFileSync(kf);

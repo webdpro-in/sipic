@@ -20,13 +20,13 @@ The hosted version is the same studio with accounts, web pages and an address Cl
 This needs Docker (on a Mac, `colima` and `docker compose`) and a free ngrok account. It works while the computer is awake and online.
 
 ```sh
-cloud/home.sh start sipic.example.com   # the public address
-cloud/home.sh invite                    # a code for one new account
+cloud/home.sh start sipic.example.com none   # the public address, no sign-in
+cloud/home.sh invite                         # only with sign-in: a code for one new account
 cloud/home.sh status
 cloud/home.sh stop
 ```
 
-The service runs in closed containers and listens on this computer only; ngrok brings visitors to it. Put the ngrok address in `dest` once, it stays the same. The free ngrok plan has a monthly data limit, so move to a server when more people use it.
+With `none`, everyone who connects gets a private space of their own, and anyone who knows the address can use this computer to make films, within the limits below. Set the same value in the three `vercel.json` build commands, so the public pages say the same. The service runs in closed containers and listens on this computer only; ngrok brings visitors to it. Put the ngrok address in `dest` once, it stays the same. The free ngrok plan has a monthly data limit, so move to a server when more people use it.
 
 ## Put it on a server
 
@@ -34,7 +34,7 @@ Use a Linux server with Docker, 4 cores and 16 GB of memory. Point the domain an
 
     SIPIC_DOMAIN=example.com docker compose -f cloud/compose.yml up -d --build
 
-Settings, all optional: `SIPIC_SIGNUP` (`invite` or `open`), `SIPIC_FILMS_PER_MONTH` (10), `SIPIC_CONTACT` (an email address to show on the site).
+Settings, all optional: `SIPIC_SIGNUP` (`invite`, `open`, or `none` for no sign-in), `SIPIC_JOBS_AT_ONCE` (3) and `SIPIC_FILMS_PER_DAY` (40) for everyone together, `SIPIC_FILMS_PER_MONTH` (10), `SIPIC_CONTACT` (an email address to show on the site).
 
 ## Run it
 

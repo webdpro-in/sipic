@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { INSTRUCTIONS } from '../app/guide.ts';
 import * as st from '../app/store.ts';
 import { tools as local, type Tool } from '../app/studio.ts';
-import { now, sign, signed, workspace } from './db.ts';
+import { tenant } from '../app/config.ts';
+import { GUESTS, now, sign, signed, workspace } from './db.ts';
 
 const here = (s: string) => s.replace(/ ?(?:that runs on|on|from) this computer( only)?/g, '').replace(/Creates a private folder\.?/, 'It is private to the account.').replace(/a private headless browser/, 'a private browser');
 const drop = (o: any, ...k: string[]) => Object.fromEntries(Object.entries(o).filter(([x]) => !k.includes(x)));
@@ -18,12 +19,15 @@ export function cloudTools(base: string): Tool[] {
     if (x.name === 'inspect_product_website') c.input = drop(x.input, 'allow_local') as any;
     return c;
   });
-  t.push({ name: 'get_upload_link', title: 'Get upload page', description: 'A private page where the user adds files from their computer to this project: the reference video, logo, screenshots, documents or fonts. Give them the link, wait until they say it is done, then call get_project.', read: true, input: { project: z.string() }, run: async (a) => { const p = st.load(a.project), url = `${base}/studio/${p.slug}`; return { text: `Ask the user to add the files here: ${url}\nThey may need to sign in with their Sipic account. When they say it is done, call get_project to see what arrived.`, data: { url } }; } });
+  t.push({ name: 'get_upload_link', title: 'Get upload page', description: 'A private page where the user adds files from their computer to this project: the reference video, logo, screenshots, documents or fonts. Give them the link, wait until they say it is done, then call get_project.', read: true, input: { project: z.string() }, run: async (a) => { const p = st.load(a.project), url = `${base}/studio/${p.slug}${GUESTS ? `?key=${doorKey(tenant.getStore()!.id)}` : ''}`; return { text: `Ask the user to add the files here: ${url}\n${GUESTS ? 'The link is private and works for one day.' : 'They may need to sign in with their Sipic account.'} When they say it is done, call get_project to see what arrived.`, data: { url } }; } });
   return t;
 }
 export const cloudInstructions = here(INSTRUCTIONS).replace('(url for a link, path for a file)', '(a link) or get_upload_link (a file)')
-  + '\n\nFinished films come back as web links. Always give the user the link to the final film. Links work for seven days; new ones are always on their Sipic page.';
+  + '\n\nFinished films come back as web links. Always give the user the link to the final film. Links work for seven days; for new ones call ' + (GUESTS ? 'get_upload_link, which opens their films page.' : 'export_project, or they can open their Sipic page.');
 
+/** Opens one person's own films page without a password, for a day. */
+export const doorKey = (user: string) => { const e = now() + 86400; return `${user}.${e}.${sign(`door:${user}:${e}`)}`; };
+export const doorOpen = (k: unknown) => { const [u, e, s] = String(k ?? '').split('.'); return /^[0-9a-f]{18}$/.test(u) && /^\d+$/.test(e ?? '') && Number(e) > now() && signed(`door:${u}:${e}`, s ?? '') ? u : undefined; };
 const DAYS = 7;
 export function link(base: string, user: string, slug: string, rel: string) { const e = now() + DAYS * 86400; return `${base}/v/${user}/${e}/${sign(`file:${user}:${e}:${slug}/${rel}`)}/${slug}/${rel.split('/').map(encodeURIComponent).join('/')}`; }
 export const linkOk = (user: string, e: string, sig: string, p: string) => /^\d+$/.test(e) && Number(e) > now() && signed(`file:${user}:${e}:${p}`, sig);

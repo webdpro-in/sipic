@@ -11,7 +11,6 @@ const write = (name: string, body: string) => fs.writeFileSync(path.join(out, na
 write('index.html', page.home(base));
 write('privacy.html', page.privacy(undefined, { gb: Number(process.env.SIPIC_GB_PER_ACCOUNT ?? 3) }));
 write('terms.html', page.terms(undefined));
-// Accounts and the Claude connection need the full server, so their addresses say so instead of failing.
 write('404.html', page.message('Page not found', 'Check the address, or start from the home page.'));
 write('robots.txt', 'User-agent: *\nAllow: /\n');
 console.log(`Wrote the public pages for ${base}`);

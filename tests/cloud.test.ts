@@ -84,3 +84,26 @@ test('the file for Claude is a valid plugin that points at this server', async (
   const d = path.join(data, 'plugin'), z = path.join(data, 'p.zip'); fs.mkdirSync(d); fs.writeFileSync(z, Buffer.from(await (await fetch(`${B}/sipic-plugin.zip`)).arrayBuffer())); execFileSync('unzip', ['-q', z, '-d', d]);
   assert.equal(JSON.parse(fs.readFileSync(path.join(d, '.mcp.json'), 'utf8')).mcpServers.sipic.url, `${B}/mcp`); assert.match(fs.readFileSync(path.join(d, 'skills/sipic/SKILL.md'), 'utf8'), /^---\nname: sipic\n/); assert.equal(JSON.parse(fs.readFileSync(path.join(d, '.claude-plugin/plugin.json'), 'utf8')).name, 'sipic');
 });
+
+test('without sign-in, Claude connects with one press and everyone still has a private space', async () => {
+  const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'sipic-guest-')), p2 = port + 1, G = `http://localhost:${p2}`, s = spawn(process.execPath, [path.join(ROOT, 'cloud/server.ts')], { env: { ...env, SIPIC_DATA: d2, SIPIC_URL: G, PORT: String(p2), SIPIC_SIGNUP: 'none', SIPIC_JOBS_AT_ONCE: '0' }, stdio: ['ignore', 'inherit', 'inherit'] });
+  try {
+    for (let i = 0; i < 100; i++) { try { if ((await fetch(`${G}/healthz`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 100)); }
+    const page = await (await fetch(`${G}/connect`)).text(); assert.match(page, /No account/); assert.doesNotMatch(page, /signup|signin|password"/); assert.equal((await fetch(`${G}/signup`, { redirect: 'manual' })).headers.get('location'), '/connect'); assert.equal((await fetch(`${G}/studio`)).status, 401);
+    const cb = 'https://claude.ai/api/mcp/auth_callback', join = async (cookie = '') => {
+      const reg = await json(await fetch(`${G}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude', redirect_uris: [cb], token_endpoint_auth_method: 'none' }) })), v = crypto.randomBytes(32).toString('base64url');
+      const q = new URLSearchParams({ client_id: reg.client_id, redirect_uri: cb, response_type: 'code', code_challenge: crypto.createHash('sha256').update(v).digest('base64url'), code_challenge_method: 'S256', state: 's', resource: `${G}/mcp` }), pg = await fetch(`${G}/authorize?${q}`, { redirect: 'manual', headers: { cookie } }); assert.equal(pg.status, 200);
+      const go = (origin: string, box: string) => fetch(`${G}/authorize/approve`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded', origin, cookie }, body: new URLSearchParams({ box, answer: 'allow' }) }), box = /name="box" value="([^"]+)"/.exec(await pg.text())![1];
+      assert.equal((await go('https://evil.example', box)).status, 403); assert.equal((await go(G, `x${box}`)).status, 400); const ok = await go(G, box), to = new URL(ok.headers.get('location')!); assert.equal(to.origin + to.pathname, cb);
+      const t = await json(await fetch(`${G}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: reg.client_id, grant_type: 'authorization_code', code: to.searchParams.get('code')!, redirect_uri: cb, code_verifier: v, resource: `${G}/mcp` }) }));
+      const c = new Client({ name: 'claude-ai', version: '1' }); await c.connect(new StreamableHTTPClientTransport(new URL(`${G}/mcp`), { requestInit: { headers: { authorization: `Bearer ${t.access_token}` } } }) as any); return { cookie: ok.headers.get('set-cookie')?.split(';')[0], call: async (name: string, a: any = {}) => ((await c.callTool({ name, arguments: a })) as any).content.map((x: any) => x.text).join('\n') as string };
+    };
+    const a = await join(), b = await join(); await a.call('create_project', { name: 'Secret Lamp', objective: 'x' }); assert.match(await a.call('list_projects'), /secret-lamp/); assert.doesNotMatch(await b.call('list_projects'), /secret/);
+    const again = await join(a.cookie); assert.match(await again.call('list_projects'), /secret-lamp/, 'the same browser finds its films again');
+    const url = /http:\S+key=\S+/.exec(await a.call('get_upload_link', { project: 'secret-lamp' }))![0], open = await fetch(url, { redirect: 'manual' }); assert.equal(open.status, 303); assert.equal(open.headers.get('location'), '/studio/secret-lamp');
+    const cookie = open.headers.get('set-cookie')!.split(';')[0]; assert.equal((await fetch(`${G}/studio/secret-lamp`, { headers: { cookie } })).status, 200); assert.equal((await fetch(`${G}/studio/secret-lamp`, { headers: { cookie: b.cookie! } })).status, 404);
+    assert.equal((await fetch(url.replace(/.$/, (x) => (x === 'A' ? 'B' : 'A')), { redirect: 'manual' })).status, 403);
+    const full = await fetch(`${G}/api/p/secret-lamp/upload?as=reference&name=in.mp4`, { method: 'POST', headers: { cookie, origin: G }, body: fs.readFileSync(path.join(data, 'in.mp4')) }); assert.equal(full.status, 400); assert.match((await json(full)).error, /busy with other films/, 'one computer, one shared limit');
+    assert.equal((await fetch(`${G}/api/account`, { method: 'DELETE', headers: { cookie, origin: G, 'content-type': 'application/json' }, body: '{}' })).status, 200); await assert.rejects(a.call('list_projects'));
+  } finally { s.kill(); fs.rmSync(d2, { recursive: true, force: true }); }
+});

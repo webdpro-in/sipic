@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "echo 'The public pages need no packages'",
-  "buildCommand": "cd .. && SIPIC_URL=https://sipic.waspid.com node cloud/static.ts cloud/out",
+  "buildCommand": "cd .. && SIPIC_URL=https://sipic.waspid.com SIPIC_SIGNUP=none node cloud/static.ts cloud/out",
   "outputDirectory": "out",
   "routes": [
     {
