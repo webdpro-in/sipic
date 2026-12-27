@@ -106,12 +106,12 @@ export async function stills(s: Session, frames: number[], outFor: (f: number) =
       let probe: ProbeItem[] | undefined; const file = outFor(f);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const props = { ...s.inputProps, probe: !!o.probe }; // Remotion renders composition.props, not inputProps
-      await renderStill({ composition: { ...s.composition, props }, serveUrl: s.serveUrl, output: file, frame: f, inputProps: props, imageFormat: file.endsWith('.png') ? 'png' : 'jpeg', ...(file.endsWith('.png') ? {} : { jpegQuality: 88 }), scale, puppeteerInstance: s.browser, chromiumOptions: s.chromiumOptions, logLevel: 'error', timeoutInMilliseconds: 60000, onBrowserLog: (l) => { if (l.text.startsWith('SIPIC_PROBE')) probe = JSON.parse(l.text.slice(11)).out; } });
+      await renderStill({ composition: { ...s.composition, props }, serveUrl: s.serveUrl, output: file, frame: f, inputProps: props, imageFormat: file.endsWith('.png') ? 'png' : 'jpeg', ...(file.endsWith('.png') ? {} : { jpegQuality: 88 }), scale, puppeteerInstance: s.browser, chromiumOptions: s.chromiumOptions, logLevel: 'error', timeoutInMilliseconds: process.platform === 'darwin' ? 60000 : 180000, onBrowserLog: (l) => { if (l.text.startsWith('SIPIC_PROBE')) probe = JSON.parse(l.text.slice(11)).out; } });
       if (o.probe && !probe) throw new Error(`Frame ${f} could not be measured, so its layout was not checked`);
       res.push({ frame: f, file, probe });
     }
   };
-  await Promise.all([one(), one(), one(), one()]);
+  await Promise.all(Array.from({ length: process.platform !== 'darwin' && JSON.stringify(s.film.scenes).includes('"type":"three"') ? 2 : 4 }, one));
   return res.sort((a, b) => a.frame - b.frame);
 }
 type Chunk = { a: number; b: number; key: string; label: string; scenes: string[] };

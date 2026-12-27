@@ -215,7 +215,7 @@ const Stage: React.FC<{ s: any }> = ({ s }) => {
 };
 const QUAD = 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}';
 const Studio: React.FC<{ l: any; t: number; solid: boolean }> = ({ l, t, solid }) => {
-  const { film: { theme, format }, unit } = useFilm(), { gl, scene, camera, size } = useThree(), L = l.lights ?? {}, r = l.render ?? {}, c = l.camera ?? {};
+  const { film: { theme, format }, unit, probe } = useFilm(), { gl, scene, camera, size } = useThree(), L = l.lights ?? {}, r = l.render ?? {}, c = l.camera ?? {};
   const kit = useMemo(() => {
     gl.debug.onShaderError = (g, program, vs, fs) => cancelRender(new Error(`3D layer "${l.id}" could not be drawn: ${[g.getProgramInfoLog(program), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)].filter(Boolean).join(' ').slice(0, 600)}`));
     const soft = software(); if (soft) gl.transmissionResolutionScale = 0.4;
@@ -248,7 +248,7 @@ vec2 q=u-.5;q.x*=res.x/res.y;c*=1.-vi*smoothstep(.35,1.05,length(q));c+=(h(gl_Fr
   }, []);
   useEffect(() => { scene.add(kit.dome, kit.dome.target, kit.key, kit.key.target, kit.rim, kit.rim.target, ...kit.spots.flatMap((d) => [d, d.target])); return () => { [kit.one, kit.sum, ...kit.blur.flat()].forEach((x) => x.dispose()); }; }, []);
   useFrame(() => {
-    const cam = camera as THREE.PerspectiveCamera, N = Math.max(1, Math.round(kit.soft ? Math.min((window.devicePixelRatio || 1) < 0.9 ? 4 : 8, r.samples ?? 8) : Math.max(r.samples ?? 40, c.aperture ? 24 + Math.min(c.aperture, 6) * 8 : 0))), shut = (r.shutter ?? 0.5) / format.fps, reach = l.reach ?? 6, at = L.keyFrom ?? [4, 7, 6], dir = new THREE.Vector3(...V3(at)), tmp = new THREE.Vector3(), kc = new THREE.Color(color(L.keyColor, theme, '#ffffff')), sky = new THREE.Color(color(L.skyColor, theme, '#ffffff'));
+    const cam = camera as THREE.PerspectiveCamera, N = Math.max(1, Math.round(kit.soft ? Math.min(probe ? 2 : (window.devicePixelRatio || 1) < 0.9 ? 4 : 8, r.samples ?? 8) : Math.max(r.samples ?? 40, c.aperture ? 24 + Math.min(c.aperture, 6) * 8 : 0))), shut = (r.shutter ?? 0.5) / format.fps, reach = l.reach ?? 6, at = L.keyFrom ?? [4, 7, 6], dir = new THREE.Vector3(...V3(at)), tmp = new THREE.Vector3(), kc = new THREE.Color(color(L.keyColor, theme, '#ffffff')), sky = new THREE.Color(color(L.skyColor, theme, '#ffffff'));
     for (const d of [kit.key, kit.dome, kit.rim]) { const k = d.shadow.camera; if (k.right !== reach) { k.left = k.bottom = -reach; k.right = k.top = reach; k.updateProjectionMatrix(); } }
     gl.toneMapping = THREE.NoToneMapping; gl.autoClear = true; gl.setClearColor(0x000000, 0); gl.setRenderTarget(kit.sum); gl.clear();
     const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(side, dir).normalize(), D = dir.length(), size0 = (L.softness ?? 0.45) * D * 0.5;
