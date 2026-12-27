@@ -6,6 +6,8 @@ import cv2
 import numpy as np
 from scipy import signal
 from scipy.ndimage import gaussian_filter1d, median_filter
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves the script's own folder out
+import beats as BT
 
 VIDEO, OUT, FF, FP, VISION = sys.argv[1:6]
 AW = 256
@@ -148,6 +150,9 @@ while i < N:
             if (v - u) / SF >= .1: n, er = fit(u, v); events.append(dict(start=r3(u / SF), end=r3(v / SF), duration=r3((v - u) / SF), peak=r3((u + int(np.argmax(en[u:v + 1]))) / SF), strength=r3(en[u:v + 1].max() * 100), curve=n, curveError=r3(er) if er is not None else None, area=r3(area[u:v + 1].max())))
     else: i += 1
 
+# ---------- beats ----------
+BP, BB, bc, be, bk, bm = BT.split(S, SF, bounds, en, events)
+
 # ---------- colour ----------
 def hexof(l): b, g, r = cv2.cvtColor(np.uint8([[np.clip(l, 0, 255)]]), cv2.COLOR_LAB2BGR)[0, 0]; return f'#{r:02x}{g:02x}{b:02x}'
 def palette(imgs, kmax=7):
@@ -175,7 +180,7 @@ for n, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
 trans = []
 for j, b in enumerate(bounds):
     a0, b0 = (b['i'] - 3, b['i'] + 3) if b['type'] == 'cut' else (b['a'] - 1, b['b'] + 1); trans.append(sorted({int(np.clip(round(x), 0, N - 1)) for x in np.linspace(a0, b0, 8)}))
-allf = sorted({x for s in shots for x in s['frames']} | {s['key'] for s in shots} | {x for t in trans for x in t}); FDIR = os.path.join(OUT, 'frames'); os.makedirs(FDIR, exist_ok=True)
+allf = sorted({x for s in shots for x in s['frames']} | {s['key'] for s in shots} | {x for t in trans for x in t} | set(bk)); FDIR = os.path.join(OUT, 'frames'); os.makedirs(FDIR, exist_ok=True)
 for x in os.listdir(FDIR): os.remove(os.path.join(FDIR, x))
 fname = lambda i: os.path.join(FDIR, f'f{i:06d}.jpg'); LW = min(W, 1920) if W >= H else min(W, 1080); LW -= LW % 2
 def pull(group):
@@ -206,6 +211,15 @@ def typo(img, l):
     if len(rd) < 5: return None
     rows = np.nonzero(ink.any(1))[0]; hh = rows[-1] - rows[0] + 1; st = 2 * np.median(rd) / hh; lab = cv2.cvtColor(c, cv2.COLOR_BGR2LAB).astype(np.float32); core = dt > max(1, np.median(rd) * .6); fc, bc = np.median(lab[core], 0), np.median(lab[~cv2.dilate(ink.astype(np.uint8), np.ones((3, 3))).astype(bool)], 0) if (~ink).sum() > 20 else np.zeros(3)
     return dict(stroke=r3(st), weight='light' if st < .085 else 'regular' if st < .12 else 'medium' if st < .15 else 'bold' if st < .2 else 'heavy', contrast=r3(np.percentile(rd, 85) / max(.5, np.percentile(rd, 20))), color=hexof(fc), on=hexof(bc))
+say(.78, 'Mapping the beats')
+full = lambda i: cv2.imread(fname(i)) if i in have else small[i]
+def heard(a, b):
+    got = {}
+    for i in sorted(ocr):
+        if a <= i < b:
+            for l in ocr[i]: got[l['text']] = max(got.get(l['text'], 0), l['h'])
+    top = sorted(got, key=lambda t: -got[t]); return ' / '.join(t for n, t in enumerate(top) if not any(t != o and t.lower() in o.lower() for o in top))[:220]
+MAP = BT.describe(S, SF, BP, BB, bc, be, bk, bm, bounds, en, zoom, tx, ty, rot, coh, isb, full, lambda i: ocr.get(i, []), heard)
 al = lambda l: 'centre' if abs(l['x'] + l['w'] / 2 - .5) < .03 else 'left' if l['x'] < .4 else 'right'
 scenes = []; specimens = []
 say(.8, 'Measuring composition and type')
@@ -267,6 +281,8 @@ for pg_, j in enumerate(range(0, len(scenes), 20 if not tall else 18)):
     p = f'overview-{pg_ + 1}.jpg'; q = scenes[j:j + (20 if not tall else 18)]; sheet([cell(s['keyFrame'], 380 if not tall else 230, f"{s['n']}  {tc(s['keyFrame'])}  {s['duration']:.1f}s") for s in q], min(len(q), 4 if not tall else 6), os.path.join(SD, p)); ov.append(p)
 for s in scenes: c = [cell(i, 380 if not tall else 230, f"scene {s['n']}  {tc(i)}") for i in s['frames'][:16]]; s['sheet'] = f"scene-{s['n']:03d}.jpg"; sheet(c, min(len(c), 4 if not tall else 6), os.path.join(SD, s['sheet']))
 for j, (b, t) in enumerate(zip(bounds, trans)): scenes[j + 1]['transitionSheet'] = f'transition-{j + 2:03d}.jpg'; sheet([cell(i, 380 if not tall else 230, tc(i)) for i in t], 4, os.path.join(SD, scenes[j + 1]['transitionSheet']))
+bs = []
+for j in range(0, len(MAP), 20 if not tall else 24): q = MAP[j:j + (20 if not tall else 24)]; p = f'beats-{len(bs) + 1}.jpg'; sheet([cell(b['key'], 380 if not tall else 230, f"beat {b['n']}  {b['start']:.1f}s  {b['length']:.1f}s  > {b['join']}") for b in q], min(len(q), 4 if not tall else 6), os.path.join(SD, p)); bs.append(p)
 specimens.sort(key=lambda s: -s[0]); sp = []; done = set()
 for hgt, i, l, e in specimens:
     if e['text'].lower() in done or len(sp) >= 10: continue
@@ -283,6 +299,11 @@ wts = {}; als = {}
 for t in allt: als[t['align']] = als.get(t['align'], 0) + 1; wts[t.get('weight', '?')] = wts.get(t.get('weight', '?'), 0) + 1
 pal = palette([small[s['keyFrame']] for s in scenes][:40], 9); ed = [e['duration'] for e in events]
 q = np.array_split(en, 12); tot = sum(v.mean() for v in q) or 1
-summary = dict(sceneCount=len(scenes), averageSceneSeconds=r3(np.mean(D)), medianSceneSeconds=r3(np.median(D)), shortestScene=r3(min(D)), longestScene=r3(max(D)), transitions=tys, palette=pal, accents=[c for c in pal if c['chroma'] > 28][:4], averageBrightness=r3(luma.mean()), averageEmptySpace=r3(np.mean([s['composition']['emptySpace'] for s in scenes])), textAlignment=als, textWeights=wts, largestTextPct=max([t['heightPct'] for t in allt], default=None), motion=dict(eventsPerSecond=r3(len(events) / M['duration']) if M['duration'] else None, medianEventSeconds=r3(np.median(ed)) if ed else None, activeShare=r3((en > th).mean()), curves=cv_, cameraScenes=sum(s['camera'] != ['locked'] for s in scenes)), pacingCurve=[r3(v.mean() / tot) for v in q])
-json.dump(dict(engine=1, sampledFps=r3(SF), technical=M, summary=summary, scenes=scenes, events=events, audio=aud, sheets=dict(overview=ov, type='type.jpg' if sp else None), motionCurve=[[r3(T[i]), r3(en[i] * 100)] for i in range(0, N, max(1, N // 600))]), open(os.path.join(OUT, 'measurements.json'), 'w'), ensure_ascii=False)
+summary = dict(sceneCount=len(scenes), beatCount=len(MAP), medianBeatSeconds=r3(np.median([b['length'] for b in MAP])), beatJoins={j: sum(b['join'] == j for b in MAP) for j in sorted({b['join'] for b in MAP})}, averageSceneSeconds=r3(np.mean(D)), medianSceneSeconds=r3(np.median(D)), shortestScene=r3(min(D)), longestScene=r3(max(D)), transitions=tys, palette=pal, accents=[c for c in pal if c['chroma'] > 28][:4], averageBrightness=r3(luma.mean()), averageEmptySpace=r3(np.mean([s['composition']['emptySpace'] for s in scenes])), textAlignment=als, textWeights=wts, largestTextPct=max([t['heightPct'] for t in allt], default=None), motion=dict(eventsPerSecond=r3(len(events) / M['duration']) if M['duration'] else None, medianEventSeconds=r3(np.median(ed)) if ed else None, activeShare=r3((en > th).mean()), curves=cv_, cameraScenes=sum(s['camera'] != ['locked'] for s in scenes)), pacingCurve=[r3(v.mean() / tot) for v in q])
+def clean(x):
+    """A silent or still video divides by nothing somewhere; the file must stay valid JSON."""
+    if isinstance(x, dict): return {k: clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)): return [clean(v) for v in x]
+    return None if isinstance(x, float) and not np.isfinite(x) else x
+json.dump(clean(dict(engine=2, sampledFps=r3(SF), technical=M, summary=summary, scenes=scenes, beats=MAP, events=events, audio=aud, sheets=dict(overview=ov, beats=bs, type='type.jpg' if sp else None), motionCurve=[[r3(T[i]), r3(en[i] * 100)] for i in range(0, N, max(1, N // 600))])), open(os.path.join(OUT, 'measurements.json'), 'w'), ensure_ascii=False)
 say(1, 'Analysis complete')

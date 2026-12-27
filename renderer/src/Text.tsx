@@ -37,7 +37,8 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
   const hasMark = em.mark && em.mark !== 'none';
   const lines = useMemo(() => parse(l.text, hasMark), [l.text, hasMark]);
   const type = l.enter?.type ?? 'none';
-  const split = l.split ?? (type === 'type' ? 'chars' : type === 'mask-rise' || type === 'mask-drop' ? 'lines' : 'none');
+  const lit = type === 'light', litC = lit ? color(l.enter.color ?? 'accent', theme) : '', litD = l.enter?.duration ?? 0.7;
+  const split = l.split ?? (type === 'type' || lit ? 'chars' : type === 'mask-rise' || type === 'mask-drop' ? 'lines' : 'none');
   const ref = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<number[]>([]);
   const [shrink, setShrink] = useState(1);
@@ -57,7 +58,7 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
   if (l.marquee) return <Marquee l={l} t={t} style={base} />;
   if (l.swap) return <Swap l={l} t={t} style={base} />;
 
-  const step = l.enter?.stagger ?? (split === 'chars' ? (type === 'type' ? 0.045 : 0.018) : split === 'lines' ? 0.1 : theme.motion?.stagger ?? 0.05);
+  const step = l.enter?.stagger ?? (split === 'chars' ? (type === 'type' ? 0.045 : lit ? 0.028 : 0.018) : split === 'lines' ? 0.1 : theme.motion?.stagger ?? 0.05);
   const total = split === 'chars' ? lines.flat().reduce((n, w) => n + w.segs.reduce((a, s) => a + [...s.t].length, 0), 0) : split === 'lines' ? (rows.at(-1) ?? 0) + 1 : lines.flat().length;
   const masked = type.startsWith('mask') || l.exit?.type?.startsWith('mask');
   const unitFx = (i: number) => animState(l, t, theme, unit, orderDelay(i, total, l.enter?.order, step), until);
@@ -66,7 +67,9 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
   const markP = ease('expo-out')(clamp((t - (em.markAt ?? (l.at ?? 0) + 0.55)) / 0.7));
 
   const sh = shineAt(l, t, theme), paintOf = (e: boolean) => (e ? em.fill ?? (em.color ? (sh ? em.color : undefined) : l.fill) : l.fill) ?? (sh ? l.color ?? 'ink' : undefined);
-  const inner = (s: Seg, k: React.Key, body: React.ReactNode, word = 0) => { const p = split === 'chars' ? undefined : paintOf(s.em); return <span key={k} style={{ ...(s.em ? emStyle : {}), ...(s.em && em.fill ? { color: sample(em.fill, theme, 0.35) } : {}), ...(p ? letterPaint(p, theme, sh ? { x: sh.p * 1.8 - 0.4 - word * 0.22, c: sh.c } : undefined) : {}) }}>{body}</span>; };
+  // A gradient runs through the whole line, not through each word again.
+  const run = split === 'none' && !!l.fill && !sh && !l.outline && !lines.flat().some((w) => w.em);
+  const inner = (s: Seg, k: React.Key, body: React.ReactNode, word = 0) => { const p = split === 'chars' || run ? undefined : paintOf(s.em); return <span key={k} style={{ ...(s.em ? emStyle : {}), ...(s.em && em.fill ? { color: sample(em.fill, theme, 0.35) } : {}), ...(p ? letterPaint(p, theme, sh ? { x: sh.p * 1.8 - 0.4 - word * 0.22, c: sh.c } : undefined) : {}) }}>{body}</span>; };
   const charTint = (e: boolean, i: number) => { const p = paintOf(e); if (!p) return undefined; const u = (i + 0.5) / Math.max(1, total), c = sample(p, theme, u), k = sh ? clamp(1 - Math.abs(sh.p * 1.6 - 0.3 - u) / 0.2) : 0; return k > 0.01 ? `color-mix(in srgb, ${sh!.c} ${(k * 100).toFixed(1)}%, ${c})` : c; };
   let wi = 0, ci = 0;
   const renderWord = (w: Word, k: number) => {
@@ -75,7 +78,8 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
     let body: React.ReactNode;
     if (split === 'chars') {
       body = w.segs.map((s, si) => inner(s, si, [...s.t].map((ch, j) => {
-        const tint = charTint(s.em, ci), f = unitFx(ci++);
+        let tint = charTint(s.em, ci); const n = ci, f = unitFx(ci++);
+        if (lit) { const u = clamp((t - (l.at ?? 0) - orderDelay(n, total, l.enter?.order, step)) / litD), g = 1 - clamp((u - 0.3) / 0.7); if (g > 0.004) tint = `color-mix(in oklab, ${litC} ${(g * 100).toFixed(1)}%, ${tint ?? (s.em && em.color ? color(em.color, theme) : base.color)})`; }
         const c = <span key={j} style={{ display: 'inline-block', ...(tint ? { color: tint } : {}), ...fxStyle(f), ...(f.unitShift ? { transform: `translateY(${f.unitShift}em)` } : {}) }}>{ch}</span>;
         return masked ? <span key={j} style={{ display: 'inline-block', clipPath: MASK }}>{c}</span> : c;
       })));
@@ -92,14 +96,16 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
       {em.mark === 'highlight' ? mark : null}<span style={{ position: 'relative' }}>{body}</span>{em.mark !== 'highlight' ? mark : null}
     </span>;
   };
-  const f0 = whole;
+  const f0 = whole, body = lines.map((ws, i) => { const row = ws.length ? ws.map((w, k) => [k ? ' ' : null, renderWord(w, k)]) : '\u00a0'; return <div key={i} data-line="">{run ? <span style={{ display: 'inline-block', ...letterPaint(l.fill, theme) }}>{row}</span> : row}</div>; });
   return (
     <div ref={ref} style={{ ...base, fontSize: (l.size ?? 48) * shrink, whiteSpace: l.fit ? 'nowrap' : undefined, ...(f0 ? fxStyle(f0) : {}), ...(f0?.track ? { letterSpacing: `calc(${base.letterSpacing} + ${f0.track}em)`, whiteSpace: 'nowrap' } : {}),
-      ...(l.outline ? { WebkitTextStroke: `${l.outline}px ${base.color}`, color: 'transparent' } : {}), textWrap: l.w ? 'balance' : undefined, width: l.w === undefined ? 'max-content' : undefined }}>
-      {lines.map((ws, i) => <div key={i} data-line="">{ws.length ? ws.map((w, k) => [k ? ' ' : null, renderWord(w, k)]) : '\u00a0'}</div>)}
+      textWrap: l.w ? 'balance' : undefined, width: l.w === undefined ? 'max-content' : undefined }}>
+      {l.outline ? <Outline id={l.id} w={l.outline} c={String(base.color)}>{body}</Outline> : body}
     </div>
   );
 };
+/** The rim of the finished letters. A plain stroke would also show the overlaps inside variable fonts. */
+const Outline: React.FC<{ id: string; w: number; c: string; children: React.ReactNode }> = ({ id, w, c, children }) => { const f = `rim-${id}`, r = Math.max(1, w / 2); return <><svg width="0" height="0" style={{ position: 'absolute' }}><filter id={f} x="-10%" y="-20%" width="120%" height="140%" colorInterpolationFilters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius={r} result="a" /><feMorphology in="SourceAlpha" operator="erode" radius={Math.max(0.5, w - r)} result="b" /><feComposite in="a" in2="b" operator="out" result="r" /><feFlood floodColor={c} /><feComposite in2="r" operator="in" /></filter></svg><div style={{ filter: `url(#${f})` }}>{children}</div></>; };
 const Mark: React.FC<{ kind: string; p: number; c: string }> = ({ kind, p, c }) => {
   if (kind === 'highlight') return <span style={{ position: 'absolute', inset: '0.06em -0.12em 0.02em', background: c, transform: `scaleX(${p})`, transformOrigin: '0 50%' }} />;
   if (kind === 'box') return <svg style={{ position: 'absolute', left: '-0.18em', top: '-0.02em', width: 'calc(100% + 0.36em)', height: '104%', overflow: 'visible' }}><rect width="100%" height="100%" fill="none" stroke={c} strokeWidth="0.045em" pathLength={1} strokeDasharray={1} strokeDashoffset={1 - p} /></svg>;

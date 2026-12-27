@@ -12,10 +12,12 @@
 | `get_reference_design_profile` | The structured Reference Design Profile. |
 | `inspect_product_website` | Open the product website in a private headless browser on this computer and read its copy, structure, colours, fonts, logo and screens. |
 | `import_product_assets` | Bring in logos, screenshots, images, brand guidelines, documents, fonts, audio or video from this computer, and record facts the user states about the product. |
+| `draw_picture` | Draw a picture from layers: an app screen, a label or see-through lettering, to put on a phone, a laptop or a bottle in a 3D scene. |
 | `view_assets` | Look at project pictures, for example to find the exact region of a screenshot to zoom into. |
 | `analyze_brand_identity` | Evidence of the brand gathered from the website, logo and pictures: palette, fonts and the closest available faces, vocabulary. |
 | `search_licensed_assets` | Search properly licensed photographs (Openverse, Wikimedia Commons, and Pexels, Unsplash or Pixabay when the user has added a key). |
 | `create_visual_direction` | Record the creative direction you have chosen for this product, with its design system. |
+| `create_beat_plan` | Say, for every beat of the reference, which original beat answers it: scene, idea, length, layout, move and join. Needed before scenes are built when there is a reference. |
 | `generate_video_script` | Save the script you have written, beat by beat. |
 | `generate_storyboard` | Save the scene-by-scene storyboard you have designed. |
 | `create_motion_graphics` | Build the animated film from scenes you design. |
@@ -28,8 +30,8 @@
 | `generate_voiceover` | Record the narration of every scene with a voice that runs on this computer, time every word, and lengthen scenes that are too short for their line. |
 | `update_voiceover` | Change the narrator, speed, pronunciation or the words of particular scenes, and record again. |
 | `create_video_preview` | Render a fast preview video with sound, check it, and show frames from it. |
-| `compare_with_reference` | Measure the newest preview the way the reference was measured and show both side by side. |
-| `render_final_video` | Render the full-quality film and verify the file. |
+| `compare_with_reference` | Measure the newest preview the way the reference was measured, score it beat by beat (length, motion, layout, depth, join), show both side by side and list the five biggest differences with their fixes. 85% passes; up to three rounds. |
+| `render_final_video` | Render the full-quality film and verify the file. Waits for a score of 85%, or for the user to accept a lower one. |
 | `get_render_status` | Progress or result of a background job. |
 | `cancel_job` | Stop a running render or analysis. |
 | `create_format_variant` | Make another cut for a different shape or platform, e.g. |

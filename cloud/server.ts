@@ -17,6 +17,7 @@ import { DATA, GUESTS, all, checkPassword, db, hash, hashPassword, idleGuests, i
 import { approve, connections, provider } from './oauth.ts';
 import * as page from './pages.ts';
 import { pluginZip } from './plugin.ts';
+import { PAY, PRICE, bought, buy, paid } from './pay.ts';
 import { cloudInstructions, cloudTools, doorOpen, link, linkOk, publish } from './tools.ts';
 
 if (process.env.SIPIC_CLOUD !== '1') throw new Error('Start the hosted service with SIPIC_CLOUD=1');
@@ -42,8 +43,21 @@ const signIn = (r: Response, u: string, next: string) => { r.cookie(COOKIE, newS
 
 /* ---------- public pages ---------- */
 const html = (f: (q: Request) => string) => (q: Request, r: Response) => { r.set('cache-control', 'no-cache').send(f(q)); };
-app.get('/', html((q) => page.home(BASE, me(q)))); app.get('/connect', html((q) => page.connect(BASE, me(q)))); app.get('/privacy', html((q) => page.privacy(me(q), LIMIT))); app.get('/terms', html((q) => page.terms(me(q))));
-app.get('/sipic-plugin.zip', (_q, r) => { r.set({ 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="sipic.zip"', 'cache-control': 'no-cache' }).send(pluginZip(BASE)); });
+app.get('/', html((q) => page.home(BASE, me(q))));  app.get('/privacy', html((q) => page.privacy(me(q), LIMIT))); app.get('/terms', html((q) => page.terms(me(q))));
+const TICKET = SECURE ? '__Host-sipic-buy' : 'sipic-buy', held = (q: Request) => new RegExp(`(?:^|;\\s*)${TICKET}=([\\w-]+\\.[\\w-]+)`).exec(q.headers.cookie ?? '')?.[1];
+const hold = (r: Response, t: string) => r.cookie(TICKET, t, { httpOnly: true, secure: SECURE, sameSite: 'lax', path: '/', maxAge: 365 * 864e5 });
+app.get('/connect', limiter(120, 10), async (q, r) => {
+  const t = PAY ? held(q) : undefined, ok = !!t && await paid(t);
+  if (PAY) r.set('content-security-policy', csp(' https://rzp.io https://*.razorpay.com')); r.set('cache-control', 'no-store').send(page.connect(BASE, me(q), PAY ? { price: PRICE, get: ok ? `${BASE}/get/${t}` : undefined, back: q.query.pay === 'no' } : undefined));
+});
+app.post('/buy', form, own, limiter(10, 15), async (q, r) => {
+  if (!PAY || await paid(held(q))) return void r.redirect(303, '/connect');
+  try { const b = await buy(BASE); hold(r, b.ticket); r.redirect(303, b.url); } catch (e: any) { console.error('payment page', e.message); r.status(502).send(page.message('The payment page did not open', 'Nothing was charged. Try again in a minute.')); }
+});
+app.get('/bought', limiter(30, 15), (q, r) => { const t = bought(q.query); if (t) hold(r, t); r.redirect(303, t ? '/connect#get' : '/connect?pay=no'); });
+/** The buyer's own link: opens on any computer. */
+app.get('/get/:ticket', limiter(30, 15), async (q, r) => { if (!await paid(q.params.ticket)) return void r.status(404).send(page.message('This link does not work', 'Check that you copied all of it.')); hold(r, String(q.params.ticket)); r.redirect(303, '/connect#get'); });
+app.get('/sipic-plugin.zip', async (q, r) => { if (PAY && !await paid(held(q))) return void r.redirect(303, '/connect'); r.set({ 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="sipic.zip"', 'cache-control': 'no-cache' }).send(pluginZip(BASE)); });
 app.get('/healthz', (_q, r) => { one('SELECT 1'); r.json({ ok: true }); });
 app.get('/robots.txt', (_q, r) => { r.type('text').send('User-agent: *\nDisallow: /studio\nDisallow: /v/\nDisallow: /authorize\n'); });
 app.get('/favicon.ico', (_q, r) => r.redirect(301, '/mark.svg'));
@@ -115,7 +129,9 @@ app.all('/mcp', (_q, r) => void r.status(405).set('allow', 'POST').json({ jsonrp
 /* ---------- finished files, by signed link ---------- */
 const send = (r: Response, root: string, rel: string, dl: boolean) => {
   // Anything an account uploaded is served as inert data, never as a page of this site.
-  r.set({ 'content-security-policy': "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=3600', 'x-robots-tag': 'noindex' }); const e = path.extname(rel).toLowerCase(); if (dl || !['.mp4', '.jpg', '.png', '.vtt', '.webp'].includes(e)) r.attachment(path.basename(rel));
+  const e = path.extname(rel).toLowerCase(), film = e === '.mp4';
+  // A browser shows a film in a page of its own making. Under sandbox that page has no origin, so it may not load the very film it is for.
+  r.set({ 'content-security-policy': `default-src 'none'; media-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'${film ? '' : '; sandbox'}`, 'cache-control': 'private, max-age=3600', 'x-robots-tag': 'noindex' }); if (dl || !['.mp4', '.jpg', '.png', '.vtt', '.webp'].includes(e)) r.attachment(path.basename(rel));
   r.sendFile(rel, { root, dotfiles: 'deny' }, (x: any) => { if (x && !r.headersSent) r.status(404).type('html').send(page.message('File not found', 'It may have been deleted.')); });
 };
 app.get('/v/:user/:exp/:sig/*path', (q, r) => { const { user, exp, sig } = q.params as any, rel = ([] as string[]).concat((q.params as any).path).join('/'); if (!/^[0-9a-f]{18}$/.test(user) || !linkOk(user, exp, sig, rel)) return void r.status(403).send(page.message('This link has expired', GUESTS ? 'Ask Claude for a new one.' : 'Sign in to Sipic to open your films again.')); send(r, workspace(user), rel, 'download' in q.query); });

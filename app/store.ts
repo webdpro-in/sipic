@@ -8,10 +8,10 @@ import type { VoiceMap } from './compile.ts';
 
 export const DIRS = ['reference', 'product-assets', 'analysis', 'brand', 'storyboard', 'scripts', 'images', 'illustrations', 'audio', 'animations', 'renders/previews', 'renders/final', 'project-files'];
 export type AssetRec = { id: string; kind: string; file: string; name: string; w?: number; h?: number; duration?: number; role?: string; description?: string; source: { type: string; url?: string; license?: string; licenseUrl?: string; attribution?: string; provider?: string }; hash: string; added: string; family?: string };
-export type Cut = { film: FilmT; voice: VoiceMap; label: string; approved?: string[] };
+export type Cut = { film: FilmT; voice: VoiceMap; label: string; approved?: string[]; from?: string };
 export type Project = {
   slug: string; name: string; created: string; updated: string; objective: string; audience?: string; description?: string; targetDuration?: number; platforms?: string[];
-  reference?: { file: string; name: string; analysed: boolean; profile?: any; source?: any }; product?: any; brand?: any; direction?: any; script?: any; storyboard?: any;
+  reference?: { file: string; name: string; analysed: boolean; profile?: any; source?: any; lead?: 'music' | 'voice' | 'silent'; words?: string[]; names?: string[] }; beatPlan?: any; product?: any; brand?: any; direction?: any; script?: any; storyboard?: any;
   assets: AssetRec[]; cuts: Record<string, Cut>; cut: string; version: number; renders: any[];
 };
 export const sha = (s: string | Buffer) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 20);
@@ -65,7 +65,7 @@ export async function update<T>(slug: string, f: (p: Project) => T | Promise<T>)
 }
 
 /* ---------- versions ---------- */
-export type Version = { n: number; at: string; label: string; tool: string; cut: string; changed: string[]; snapshot: Pick<Project, 'direction' | 'script' | 'storyboard' | 'cuts' | 'cut'> };
+export type Version = { n: number; at: string; label: string; tool: string; cut: string; changed: string[]; snapshot: Pick<Project, 'direction' | 'script' | 'storyboard' | 'cuts' | 'cut' | 'beatPlan'> };
 const vfile = (slug: string, n: number) => at(slug, 'project-files', 'versions', `${String(n).padStart(4, '0')}.json`);
 export function changedScenes(a: FilmT | undefined, b: FilmT): string[] {
   if (!a) return b.scenes.map((s) => s.id);
@@ -79,8 +79,8 @@ export function changedScenes(a: FilmT | undefined, b: FilmT): string[] {
 /** Call inside update(). Every accepted change becomes a restorable version. */
 export function commit(p: Project, label: string, tool: string, changed: string[] = []) {
   p.version = Math.max(p.version, ...versions(p.slug).map((v) => v.n), 0) + 1;
-  const { direction, script, storyboard, cuts, cut } = p;
-  writeJson(vfile(p.slug, p.version), { n: p.version, at: new Date().toISOString(), label, tool, cut, changed, snapshot: { direction, script, storyboard, cuts, cut } } satisfies Version);
+  const { direction, script, storyboard, cuts, cut, beatPlan } = p;
+  writeJson(vfile(p.slug, p.version), { n: p.version, at: new Date().toISOString(), label, tool, cut, changed, snapshot: { direction, script, storyboard, cuts, cut, beatPlan } } satisfies Version);
   return p.version;
 }
 export function versions(slug: string): Omit<Version, 'snapshot'>[] {

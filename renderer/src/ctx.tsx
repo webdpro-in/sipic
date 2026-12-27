@@ -90,6 +90,7 @@ export function fx(type: string, p: number, dist: number): Fx {
     case 'flip': f.opacity = o; f.rotateX = q * -80; f.y = q * dist * 0.4; break;
     case 'skew-rise': f.opacity = o; f.y = q * dist * 1.4; f.skew = q * 7; break;
     case 'draw': f.draw = clamp(p); break;
+    case 'light': f.opacity = clamp(p * 1.15); f.x = q * dist * 0.1; f.blur = clamp(q) * dist * 0.06; break;
     case 'type': f.opacity = p > 0 ? 1 : 0; break;
   }
   return f;

@@ -1,3 +1,4 @@
+import { LOOK_NAMES, MODEL_NAMES } from '../renderer/kit.ts';
 import { z } from 'zod';
 import { EASE_NAMES } from './easing.ts';
 
@@ -18,10 +19,10 @@ export const Fill = z.union([Color, z.strictObject({
   stops: z.array(z.tuple([Color, z.number()])).min(2).max(8),
 })]);
 
-export const ENTER = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'scale', 'pop', 'blur', 'wipe-right', 'wipe-left', 'wipe-up', 'wipe-down', 'iris', 'mask-rise', 'mask-drop', 'type', 'track', 'flip', 'skew-rise', 'draw', 'zoom-out'] as const;
+export const ENTER = ['none', 'fade', 'rise', 'drop', 'slide-left', 'slide-right', 'scale', 'pop', 'blur', 'wipe-right', 'wipe-left', 'wipe-up', 'wipe-down', 'iris', 'mask-rise', 'mask-drop', 'type', 'track', 'flip', 'skew-rise', 'draw', 'zoom-out', 'light'] as const;
 const Anim = z.strictObject({
   type: z.enum(ENTER), duration: z.number().min(0).max(20).optional(), ease: Ease.optional(),
-  distance: z.number().optional(), stagger: z.number().min(0).max(2).optional(),
+  color: Color.optional().describe('light only: the colour letters glow in as they arrive'), distance: z.number().optional(), stagger: z.number().min(0).max(2).optional(),
   order: z.enum(['forward', 'reverse', 'center', 'edges', 'random']).optional(),
   at: Time.optional().describe('exit only: when the exit starts; default finishes at the end of the layer'),
 });
@@ -38,6 +39,7 @@ const base = {
   depth: z.number().min(0).max(4).optional().describe('camera response: 0 pinned to frame, 1 normal, >1 foreground'),
   z: z.number().optional().describe('towards the camera, px; inside a group with space:true layers share one 3D room'),
   glow: z.strictObject({ colors: z.array(Color).min(1).max(3), blur: z.number().min(0).max(300).optional(), y: z.number().optional(), spread: z.number().optional(), opacity: z.number().min(0).max(1).optional() }).optional().describe('soft coloured light beneath the layer'),
+  fadeOut: z.strictObject({ top: z.number().min(0).max(1).optional(), bottom: z.number().min(0).max(1).optional(), left: z.number().min(0).max(1).optional(), right: z.number().min(0).max(1).optional() }).optional().describe('the layer melts away towards these sides; 0.3 = over the last 30%'),
   edge: z.strictObject({ colors: z.array(Color).min(1).max(4), width: z.number().min(0.5).max(40).optional(), angle: z.number().optional() }).optional().describe('gradient rim on shape, image, screen and video'),
   motionBlur: z.number().min(0).max(3).optional().describe('1 = natural camera shutter; follows the real speed of the layer'),
   blend: z.enum(['normal', 'multiply', 'screen', 'overlay', 'difference', 'soft-light', 'lighten', 'darken']).optional(),
@@ -69,7 +71,7 @@ const Shape = z.strictObject({
   type: z.literal('shape'), ...base, kind: z.enum(['rect', 'ellipse', 'line', 'ring', 'polygon']), fill: Fill.optional(), stroke: Color.optional(),
   strokeWidth: z.number().optional(), radius: z.number().optional(), sides: z.number().int().min(3).max(24).optional(), dash: z.array(z.number()).optional(),
   trimStart: z.number().optional(), trimEnd: z.number().optional(), cap: z.enum(['butt', 'round', 'square']).optional(),
-  shadow: z.string().max(200).optional(),
+  shadow: z.string().max(200).optional(), glass: z.strictObject({ blur: z.number().min(0).max(80).optional(), tint: Color.optional(), light: Color.optional(), rim: Color.optional(), from: z.tuple([z.number(), z.number()]).optional() }).optional().describe('frosted glass: blurs what is behind, with light falling in from a corner'),
 });
 const Path = z.strictObject({
   type: z.literal('path'), ...base, d: z.string().min(2).max(20000), viewBox: z.string().optional().describe('default "0 0 w h"'), fill: Fill.optional(), stroke: Color.optional(),
@@ -91,7 +93,7 @@ const Screen = z.strictObject({
   frameColor: Color.optional(), radius: z.number().optional(), shadow: z.union([z.boolean(), z.string().max(200)]).optional(),
   focus: z.array(z.strictObject({ at: Time, duration: z.number().optional(), x: z.number(), y: z.number(), scale: z.number(), ease: Ease.optional() })).max(20).optional().describe('camera inside the screenshot; x,y 0..1'),
   highlights: z.array(z.strictObject({ at: Time, until: Time.optional(), rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), style: z.enum(['outline', 'spotlight', 'lift']).optional(), color: Color.optional(), scale: z.number().optional() })).max(20).optional(),
-  cursor: z.array(z.strictObject({ at: Time, x: z.number(), y: z.number(), click: z.boolean().optional() })).max(30).optional(), cursorStyle: z.enum(['arrow', 'hand']).optional(),
+  cursor: z.array(z.strictObject({ at: Time, x: z.number(), y: z.number(), click: z.boolean().optional() })).max(30).optional(), cursorStyle: z.enum(['arrow', 'hand']).optional(), start: z.number().min(0).optional().describe('screen recordings: first second to show'), rate: z.number().min(0.1).max(8).optional().describe('screen recordings: playback speed'),
 });
 const Cursor = z.strictObject({ type: z.literal('cursor'), ...base, kind: z.enum(['arrow', 'hand']).optional(), size: z.number().min(8).max(600).optional(), color: Color.optional(), clicks: z.array(z.strictObject({ at: Time })).max(20).optional() });
 const Video = z.strictObject({ type: z.literal('video'), ...base, asset: id, start: z.number().optional(), rate: z.number().optional(), fit: z.enum(['cover', 'contain']).optional(), radius: z.number().optional() });
@@ -101,19 +103,23 @@ const Chart = z.strictObject({
   strokeWidth: z.number().optional(), radius: z.number().optional(), max: z.number().optional(), min: z.number().optional(), format: z.strictObject({ prefix: z.string().optional(), suffix: z.string().optional(), decimals: z.number().optional(), locale: z.string().optional() }).optional(),
   labelSize: z.number().optional(), smooth: z.boolean().optional(), illustrative: z.boolean().optional().describe('true when the values are not real product data'),
 });
-const Shader = z.strictObject({ type: z.literal('shader'), ...base, preset: z.enum(['contour', 'halftone', 'flow', 'lines']).optional(), glsl: z.string().max(8000).optional().describe('body of vec4 shade(vec2 uv, vec2 px, float t); uniforms c0,c1,c2,c3 (vec3), res (vec2)'), colors: z.array(Color).max(4).optional(), speed: z.number().optional(), intensity: z.number().optional() });
+const Shader = z.strictObject({ type: z.literal('shader'), ...base, preset: z.enum(['contour', 'halftone', 'flow', 'lines', 'beam', 'horizon', 'crescent', 'dust', 'grid', 'mesh', 'silk']).optional(), glsl: z.string().max(8000).optional().describe('body of vec4 shade(vec2 uv, vec2 px, float t); uniforms c0,c1,c2,c3 (vec3), res (vec2)'), colors: z.array(Color).max(4).optional(), speed: z.number().optional(), intensity: z.number().optional(), params: z.array(z.union([z.number(), z.array(Key).min(1)])).max(4).optional().describe('numbers of the preset in its own order, fixed or keyed over time; in glsl read them with p4(index, default)') });
 const V3 = z.tuple([z.number(), z.number(), z.number()]);
 const V3Key = z.union([z.tuple([Time, V3]), z.tuple([Time, V3, Ease])]);
 const Three = z.strictObject({
-  type: z.literal('three'), ...base,
-  camera: z.strictObject({ fov: z.number().optional(), position: z.array(V3Key).min(1), lookAt: z.array(V3Key).optional() }),
-  lights: z.strictObject({ ambient: z.number().optional(), key: z.number().optional(), rim: z.number().optional(), keyColor: Color.optional(), rimColor: Color.optional(), environment: z.number().optional() }).optional(),
+  type: z.literal('three'), ...base, look: z.enum(LOOK_NAMES).optional().describe('a whole light set-up; own lights, stage and render values win over it'),
+  camera: z.strictObject({ fov: z.number().optional(), position: z.array(V3Key).min(1), lookAt: z.array(V3Key).optional(), focus: z.array(V3Key).optional().describe('the point that stays sharp; default lookAt'), aperture: z.number().min(0).max(20).optional().describe('lens blur: 0 none, 1 gentle, 4 strong macro') }),
+  lights: z.strictObject({ ambient: z.number().optional(), key: z.number().optional(), rim: z.number().optional(), keyColor: Color.optional(), rimColor: Color.optional(), environment: z.number().optional().describe('strength of reflections'), keyFrom: V3.optional().describe('where the main lamp stands'), rimFrom: V3.optional(), softness: z.number().min(0).max(2).optional().describe('size of the main lamp: 0.1 hard sun, 0.45 studio, 1.2 cloudy'), sky: z.number().optional().describe('soft light from all around, with real contact shadows'), skyColor: Color.optional(), room: Color.optional().describe('what dark parts of metal and glass reflect'), bounce: z.number().optional().describe('floor colour thrown back up onto objects'),
+    spots: z.array(z.strictObject({ position: z.array(V3Key).min(1), to: z.array(V3Key).optional(), color: Color.optional(), power: z.union([z.number(), z.array(z.union([z.tuple([Time, z.number()]), z.tuple([Time, z.number(), Ease])])).min(1)]).optional().describe('5 faint, 20 clear, 80 strong; or keys'), angle: z.number().min(2).max(85).optional(), edge: z.number().min(0).max(1).optional(), size: z.number().optional(), shadow: z.boolean().optional() })).max(4).optional().describe('lamps inside the scene that light what they point at') }).optional(),
+  stage: z.union([z.literal(false), z.strictObject({ mirror: z.number().min(0).max(1).optional().describe('how much the floor mirrors: 0.6 is dark glass'), mirrorBlur: z.number().min(0).max(2).optional(), color: Color.optional(), floor: z.number().optional().describe('height of the floor'), back: z.number().optional(), curve: z.number().positive().optional(), roughness: z.number().optional(), gloss: z.number().min(0).max(1).optional(), reflect: z.number().optional() })]).optional().describe('a seamless studio floor and wall that catches shadows; leave out for a transparent background'),
+  around: z.array(V3Key).optional().describe('centre of the lit area'), reach: z.number().positive().optional().describe('half size of the area with sharp shadows, default 6'),
+  render: z.strictObject({ samples: z.number().int().min(1).max(160).optional(), shutter: z.number().min(0).max(1).optional(), exposure: z.number().optional(), contrast: z.number().optional(), saturation: z.number().optional(), bloom: z.number().min(0).max(3).optional(), bloomFrom: z.number().optional(), vignette: z.number().min(0).max(1).optional(), grain: z.number().min(0).max(0.2).optional(), tint: Color.optional(), film: z.number().min(0).max(1).optional().describe('0 exact brand colours, 1 film-like highlights') }).optional(),
   objects: z.array(z.strictObject({
-    id: id.optional(), geometry: z.enum(['box', 'rounded-box', 'sphere', 'torus', 'cylinder', 'plane', 'icosahedron', 'extrude']), size: z.array(z.number()).max(6).optional(), d: z.string().max(8000).optional(),
-    material: z.strictObject({ type: z.enum(['standard', 'glass', 'metal', 'flat', 'wire']).optional(), color: Color.optional(), roughness: z.number().optional(), metalness: z.number().optional(), opacity: z.number().optional(), texture: id.optional(), emissive: Color.optional() }).optional(),
+    id: id.optional(), model: z.enum(MODEL_NAMES).optional().describe('a ready-made object that stands on its position; then geometry is not needed'), accent: Color.optional().describe('second colour of a model'), geometry: z.enum(['box', 'rounded-box', 'sphere', 'torus', 'cylinder', 'plane', 'icosahedron', 'extrude', 'capsule', 'lathe', 'tube', 'slab', 'panel', 'leaf']).optional(), size: z.array(z.number()).max(6).optional(), scatter: z.strictObject({ count: z.number().int().min(1).max(1500), area: V3.describe('half size of the cloud'), spread: z.array(z.union([z.tuple([Time, z.number()]), z.tuple([Time, z.number(), Ease])])).optional().describe('0 all at the centre, 1 the full area: key it from 0 to 1 for a burst'), drift: V3.optional().describe('units per second'), spin: z.number().optional().describe('degrees per second'), swirl: z.number().optional().describe('degrees per second around the centre'), sizes: z.tuple([z.number(), z.number()]).optional(), hollow: z.number().optional().describe('keep this radius around the centre free'), shell: z.number().min(0).max(1).optional().describe('1 puts everything on the outside of the ball: smoke, foam, crowns'), seed: z.number().optional() }).optional().describe('many copies floating in space'), points: z.array(z.array(z.number()).min(2).max(3)).min(2).max(60).optional().describe('lathe: [radius, height, corner radius?] from bottom to top; tube: [x, y, z?] along the bar'), closed: z.boolean().optional(), shadow: z.boolean().optional(), d: z.string().max(8000).optional(),
+    material: z.strictObject({ type: z.enum(['standard', 'plastic', 'clay', 'gloss', 'metal', 'satin', 'brushed', 'leather', 'fabric', 'wood', 'ceramic', 'skin', 'glass', 'liquid', 'water', 'screen', 'flat', 'wire']).optional(), grain: z.enum(['brushed', 'leather', 'fabric', 'wood', 'speckle']).optional(), bump: z.number().optional(), repeat: z.tuple([z.number(), z.number()]).optional().describe('how often the surface pattern repeats'), turn: z.number().optional(), clearcoat: z.number().min(0).max(1).optional(), sheen: z.number().min(0).max(1).optional(), transmission: z.number().min(0).max(1).optional(), thickness: z.number().optional(), ior: z.number().optional(), depth: z.number().positive().optional().describe('glass: how deep before it takes full colour'), reflect: z.number().optional(), glow: z.number().optional().describe('strength of emissive; above 1 it blooms'), color: Color.optional(), roughness: z.number().optional(), metalness: z.number().optional(), opacity: z.number().optional(), alpha: z.boolean().optional().describe('the picture has see-through parts'), texture: id.optional(), swap: z.array(z.tuple([Time, id])).max(24).optional().describe('change the picture at these times, e.g. app screens on a phone'), emissive: Color.optional() }).optional(),
     position: z.array(V3Key).optional(), rotation: z.array(V3Key).optional().describe('degrees'), scale: z.array(V3Key).optional(),
     repeat: z.strictObject({ count: z.tuple([z.number().int(), z.number().int(), z.number().int()]), gap: V3, stagger: z.number().optional() }).optional(),
-  })).min(1).max(60),
+  }).refine((o) => o.model || o.geometry, 'give every object a model or a geometry')).min(1).max(140),
 });
 export type AnyLayer = any;
 const Group: z.ZodType<any> = z.strictObject({ type: z.literal('group'), ...base, space: z.boolean().optional().describe('children share one 3D room: use z, rotateX, rotateY on them and turn the group'), children: z.array(z.lazy(() => Layer)).min(1).max(80) });
@@ -131,9 +137,10 @@ export const Layer: z.ZodType<any> = z.any().superRefine((v, ctx) => {
 });
 
 export const Transition = z.strictObject({
-  type: z.enum(['cut', 'fade', 'dip', 'push', 'cover', 'reveal', 'wipe', 'iris', 'zoom', 'whip', 'split', 'bars', 'blur']),
+  type: z.enum(['cut', 'fade', 'dip', 'push', 'cover', 'reveal', 'wipe', 'iris', 'zoom', 'whip', 'split', 'bars', 'blur', 'morph', 'fly']),
   duration: z.number().min(0).max(4).optional(), direction: z.enum(['left', 'right', 'up', 'down']).optional(), ease: Ease.optional(), color: Color.optional(),
-  origin: z.tuple([z.number(), z.number()]).optional().describe('iris/zoom centre, 0..1'),
+  origin: z.tuple([z.number(), z.number()]).optional().describe('iris/zoom/fly centre, 0..1'),
+  carry: z.array(z.strictObject({ from: id.describe('layer id in the previous scene'), to: id.describe('layer id in this scene') })).min(1).max(8).optional().describe('morph only: objects that travel into this scene, changing position, size, radius, colour and 3D angle on the way'),
 });
 export const SFX = ['whoosh', 'whoosh-soft', 'slide', 'tick', 'click', 'pop', 'impact', 'sub-drop', 'riser', 'swell', 'shimmer', 'type', 'chime'] as const;
 export const Sfx = z.strictObject({ at: Time, type: z.enum(SFX).optional(), asset: id.optional(), gain: z.number().min(-40).max(12).optional().describe('dB'), pan: z.number().min(-1).max(1).optional() });
@@ -142,7 +149,7 @@ export const Scene = z.strictObject({
   id, title: z.string().max(120), purpose: z.string().max(400).describe('the creative reason this scene exists'),
   duration: z.number().min(0.3).max(120), background: Fill.optional(),
   transition: Transition.optional().describe('how this scene arrives; plays over the first seconds of this scene while the previous one continues underneath'),
-  camera: z.partialRecord(z.enum(['x', 'y', 'scale', 'rotate']), z.array(Key).min(1)).optional(),
+  camera: z.partialRecord(z.enum(['x', 'y', 'scale', 'rotate', 'z', 'rotateX', 'rotateY', 'focus', 'aperture']), z.array(Key).min(1)).optional().describe('z flies forward through layers that have their own z; focus is the z that is sharp, aperture how fast the rest blurs'),
   layers: z.array(Layer).min(1).max(120), voiceover: Voiceover.optional(), sfx: z.array(Sfx).max(60).optional(), energy: z.number().min(0).max(1).optional().describe('music intensity in this scene'), notes: z.string().max(2000).optional(),
 });
 const TypeRole = z.strictObject({ font: z.string(), weight: z.number().optional(), tracking: z.number().optional(), leading: z.number().optional(), case: z.enum(['none', 'upper', 'lower']).optional(), italic: z.boolean().optional() });
@@ -153,7 +160,7 @@ export const Theme = z.strictObject({
   emphasis: Emphasis.optional(), radius: z.number().optional(), grain: z.number().min(0).max(1).optional(), vignette: z.number().min(0).max(1).optional(),
 });
 export const Audio = z.strictObject({
-  voice: z.strictObject({ provider: z.string().optional(), voice: z.string().optional(), speed: z.number().min(0.6).max(1.6).optional(), pronunciations: z.record(z.string(), z.string()).optional(), gain: z.number().optional() }).optional(),
+  voice: z.strictObject({ asked: z.boolean().optional().describe('true only when the user asked for narration in their own words; otherwise the voice follows the reference'), provider: z.string().optional(), voice: z.string().optional(), speed: z.number().min(0.6).max(1.6).optional(), pronunciations: z.record(z.string(), z.string()).optional(), gain: z.number().optional() }).optional(),
   music: z.strictObject({ source: z.enum(['generated', 'asset', 'none']).optional(), asset: id.optional(), mood: z.enum(['calm', 'confident', 'cinematic', 'playful', 'minimal', 'driving', 'warm']).optional(), bpm: z.number().min(50).max(180).optional(), key: z.string().max(4).optional(), gain: z.number().optional(), seed: z.number().int().optional() }).optional(),
   subtitles: z.strictObject({ burn: z.boolean().optional(), size: z.number().optional(), color: Color.optional(), background: Color.optional(), y: Pos.optional() }).optional(),
   loudness: z.number().min(-30).max(-8).optional().describe('LUFS, default -14'),

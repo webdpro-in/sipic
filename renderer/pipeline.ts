@@ -13,7 +13,7 @@ import { within } from '../app/security.ts';
 import { run } from '../app/proc.ts';
 import { transitionSpan } from './timing.ts';
 
-const SRC = ['renderer/src', 'renderer/timing.ts', 'app/easing.ts', 'app/fonts.ts'];
+const SRC = ['renderer/src', 'renderer/timing.ts', 'renderer/kit.ts', 'app/easing.ts', 'app/fonts.ts'];
 function engineHash() {
   const h = crypto.createHash('sha256');
   const add = (p: string) => { const f = path.join(ROOT, p); if (fs.statSync(f).isDirectory()) fs.readdirSync(f).sort().forEach((x) => add(path.join(p, x))); else h.update(p).update(fs.readFileSync(f)); };
@@ -77,7 +77,7 @@ export function buildProps(p: Project, cutName?: string) {
   const cut = getCut(p, cutName);
   const { film, warnings } = compile(cut.film, cut.voice);
   const ids = new Set<string>(), icons: Record<string, string> = {};
-  const see = (l: any) => { for (const k of [l.asset, ...(l.objects ?? []).map((o: any) => o.material?.texture)]) if (k) ids.add(k); if (l.type === 'icon') { const s = icon(l.name); if (!s) throw new Error(`Unknown icon "${l.name}" in layer ${l.id}`); icons[l.name] = s; } };
+  const see = (l: any) => { for (const k of [l.asset, ...(l.objects ?? []).flatMap((o: any) => [o.material?.texture, ...(o.material?.swap ?? []).map((q: any) => q[1])])]) if (k) ids.add(k); if (l.type === 'icon') { const s = icon(l.name); if (!s) throw new Error(`Unknown icon "${l.name}" in layer ${l.id}`); icons[l.name] = s; } };
   film.scenes.forEach((s) => walk(s.layers, see)); walk(film.overlays, see);
   p.assets.filter((a) => a.kind === 'font').forEach((a) => ids.add(a.id));
   const used = [...ids].map((id) => { const a = p.assets.find((x) => x.id === id); if (!a) throw new Error(`The film uses asset "${id}", which is not in the project`); const f = at(p.slug, a.file); if (!fs.existsSync(f)) throw new Error(`Asset file is missing: ${a.file}`); return a; });
@@ -119,7 +119,7 @@ type Chunk = { a: number; b: number; key: string; label: string; scenes: string[
 export function chunks(s: { film: Compiled; used: Project['assets']; captions: any[] }, quality: string): Chunk[] {
   const { film, used, captions } = s, fps = film.format.fps, out: Chunk[] = [];
   const pix = (x: any) => ({ d: x.duration, bg: x.background, cam: x.camera, layers: x.layers });
-  const refs = (ls: any[]) => { const r = new Set<string>(); walk(ls, (l) => [l.asset, ...(l.objects ?? []).map((o: any) => o.material?.texture)].forEach((k) => k && r.add(used.find((a) => a.id === k)!.hash))); return [...r]; };
+  const refs = (ls: any[]) => { const r = new Set<string>(); walk(ls, (l) => [l.asset, ...(l.objects ?? []).flatMap((o: any) => [o.material?.texture, ...(o.material?.swap ?? []).map((q: any) => q[1])])].forEach((k) => k && r.add(used.find((a) => a.id === k)!.hash))); return [...r]; };
   film.scenes.forEach((sc, i) => {
     const t = i ? transitionSpan(sc, fps) : 0, parts = [];
     if (t) parts.push({ a: sc.startFrame, b: sc.startFrame + t, tr: true });

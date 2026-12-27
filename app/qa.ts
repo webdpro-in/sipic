@@ -21,20 +21,26 @@ export function filmText(film: any) { const out: { where: string; text: string }
 export async function layoutCheck(s: Session, dir: string, only?: string[]): Promise<{ notes: Note[]; frames: { frame: number; file: string; scene: string }[] }> {
   const notes: Note[] = [], fps = s.film.format.fps, { width: W, height: H } = s.film.format, want = new Map<number, string>();
   for (const c of s.film.scenes) { if (only && !only.includes(c.id)) continue; for (const u of c.duration > 3 ? [0.4, 0.68, 0.9] : [0.5, 0.88]) want.set(c.startFrame + Math.min(c.frames - 1, Math.round(c.frames * u)), c.id); }
-  const r = await stills(s, [...want.keys()], (f) => path.join(dir, `f${String(f).padStart(6, '0')}.jpg`), { width: 960, probe: true }), k = Math.min(1, 960 / W), said = new Set<string>(), covered = new Map<string, number>();
+  const r = await stills(s, [...want.keys()], (f) => path.join(dir, `f${String(f).padStart(6, '0')}.jpg`), { width: 960, probe: true }), k = Math.min(1, 960 / W), said = new Set<string>(), covered = new Map<string, number>(), whole = new Set<string>(), outside: { key: string; frame: number; where: string; message: string }[] = [];
+  const inside = (b: number[]) => b[0] >= -2 && b[1] >= -2 && b[2] <= W + 2 && b[3] <= H + 2;
   const say = (level: Note['level'], where: string, message: string) => { const key = where + message.replace(/\d+(\.\d+)?/g, '#'); if (!said.has(key)) { said.add(key); notes.push({ level, where, message }); } };
   for (const f of r) {
     const vis = (f.probe ?? []).filter((x) => x.opacity > 0.55 && x.text), t = (f.frame / fps).toFixed(1);
     for (const x of vis) {
+      if (inside(x.box)) whole.add(x.q + x.text);
       const where = `${x.q.replace('/', ', layer ')} at ${t}s`, [a, b, c, d] = x.box, deco = x.flags.includes('d');
       if (deco) continue;
       if (x.seen < 0.88 && !x.flags.includes('o')) { const n = (covered.get(x.q + x.text) ?? 0) + 1; covered.set(x.q + x.text, n); if (n === 2) say('error', where, `"${x.text.slice(0, 40)}" stays partly hidden behind another layer (${Math.round(x.seen * 100)}% visible)`); }
-      if (a < -2 || b < -2 || c > W + 2 || d > H + 2) say('error', where, `"${x.text.slice(0, 40)}" runs outside the frame (${a},${b} to ${c},${d} in ${W}x${H})`);
+      if (!inside(x.box)) outside.push({ key: x.q + x.text, frame: f.frame, where, message: `"${x.text.slice(0, 40)}" runs outside the frame (${a},${b} to ${c},${d} in ${W}x${H})` });
       else if (Math.min(a, W - c) < W * 0.025 || Math.min(b, H - d) < H * 0.025) say('advice', where, `"${x.text.slice(0, 40)}" sits very close to the frame edge`);
       const col = parseColor(x.color); if (col) { const q = await measuredContrast(f.file, x.box.map((v) => v * k), col, Math.max(1, Math.round((d - b) / (x.size * 1.15)))), big = x.size > Math.min(W, H) * 0.045; if (q !== undefined && q < (big ? 2.2 : 3)) say(q < 1.6 ? 'error' : 'warning', where, `"${x.text.slice(0, 40)}" has low contrast against what is behind it (${q}:1)`); }
     }
     for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) { const p = vis[i], q = vis[j]; if (/[od]/.test(p.flags + q.flags) || Math.min(p.seen, q.seen) < 0.6) continue; const m = 0.12 * Math.min(p.size, q.size), w = Math.min(p.box[2], q.box[2]) - Math.max(p.box[0], q.box[0]), h = Math.min(p.box[3], q.box[3]) - Math.max(p.box[1], q.box[1]); if (w > m && h > m * 1.6) say('error', `${p.q.replace('/', ', layer ')} at ${t}s`, `"${p.text.slice(0, 30)}" overlaps "${q.text.slice(0, 30)}" (layer ${q.q.split('/')[1]})`); }
   }
+  // A camera may carry words past the edge once they have been readable. Look at more moments of those scenes before calling it a fault.
+  const doubt = new Set(outside.filter((o) => !whole.has(o.key)).map((o) => want.get(o.frame)!));
+  if (doubt.size) { const more = s.film.scenes.filter((c) => doubt.has(c.id)).flatMap((c) => [0.12, 0.24, 0.36, 0.6, 0.76].map((u) => c.startFrame + Math.min(c.frames - 1, Math.round(c.frames * u)))); for (const f of await stills(s, [...new Set(more)], (n) => path.join(dir, `x${String(n).padStart(6, '0')}.jpg`), { width: 960, probe: true })) for (const x of f.probe ?? []) if (x.opacity > 0.55 && x.text && inside(x.box)) whole.add(x.q + x.text); }
+  for (const o of outside) whole.has(o.key) ? say('advice', o.where, `${o.message}, after being fully in view. Right for a camera move; otherwise bring it back in`) : say('error', o.where, `${o.message}, and is never fully in view`);
   return { notes, frames: r.map((f) => ({ frame: f.frame, file: f.file, scene: want.get(f.frame)! })) };
 }
 export async function preflight(p: Project, s: Session): Promise<Note[]> {
@@ -53,7 +59,7 @@ export async function verifyFile(file: string, e: { width: number; height: numbe
   if (!fs.existsSync(file) || fs.statSync(file).size < 1000) return { ok: false, checks: [{ name: 'File exists', ok: false, detail: file }] };
   const [pr, dec] = await Promise.all([
     run(ffprobe, ['-v', 'error', '-count_packets', '-show_streams', '-show_format', '-of', 'json', file]).then((r) => JSON.parse(r.out)),
-    run(ffmpeg, ['-hide_banner', '-nostats', '-xerror', '-i', file, '-vf', 'blackdetect=d=0.12:pix_th=0.03:pic_th=0.995,freezedetect=n=-68dB:d=3', ...(e.audio ? ['-af', 'silencedetect=n=-55dB:d=1.5,ebur128=peak=true'] : ['-an']), '-f', 'null', '-']).then((r) => ({ ok: true, err: r.err }), (x) => ({ ok: false, err: String(x.message) })),
+    run(ffmpeg, ['-hide_banner', '-nostats', '-xerror', '-i', file, '-vf', 'blackdetect=d=0.12:pix_th=0.03:pic_th=0.9995,freezedetect=n=-68dB:d=3', ...(e.audio ? ['-af', 'silencedetect=n=-55dB:d=1.5,ebur128=peak=true'] : ['-an']), '-f', 'null', '-']).then((r) => ({ ok: true, err: r.err }), (x) => ({ ok: false, err: String(x.message) })),
   ]);
   const v = pr.streams.find((s: any) => s.codec_type === 'video'), a = pr.streams.find((s: any) => s.codec_type === 'audio'), [n, d] = (v?.avg_frame_rate ?? '0/1').split('/').map(Number), frames = Number(v?.nb_read_packets ?? v?.nb_frames);
   c('Plays from start to finish', dec.ok, dec.ok ? 'Every frame decoded without errors' : dec.err.slice(-300));
@@ -62,7 +68,8 @@ export async function verifyFile(file: string, e: { width: number; height: numbe
   c('Length', Math.abs(frames - e.frames) <= 1, `${frames} frames, ${(frames / e.fps).toFixed(2)}s`);
   c('Encoding', v?.codec_name === 'h264' && v?.pix_fmt === 'yuv420p', `${v?.codec_name} ${v?.profile} ${v?.pix_fmt}, ${Math.round(Number(pr.format.bit_rate) / 1000)} kbps`);
   const black = [...dec.err.matchAll(/black_start:([\d.]+) black_end:([\d.]+)/g)].map((m) => [Number(m[1]), Number(m[2])]), froz = [...dec.err.matchAll(/freeze_start: ([\d.]+)/g)].map((m) => Number(m[1])), len = e.frames / e.fps;
-  c('No black frames', black.length === 0, black.length ? black.map((b) => `${b[0].toFixed(2)}–${b[1].toFixed(2)}s`).join(', ') : 'None found');
+  // A breath of black between words is a choice; half a second of it is a fault.
+  c('No black frames', black.every((b) => b[1] - b[0] <= 0.5), black.length ? (black.every((b) => b[1] - b[0] <= 0.5) ? 'Only short pauses in black: ' : '') + black.map((b) => `${b[0].toFixed(2)}–${b[1].toFixed(2)}s`).join(', ') : 'None found');
   c('No frozen picture', froz.filter((f) => f < len - 3.2).length === 0, froz.length ? `Still for over 3s from ${froz.map((f) => f.toFixed(1)).join(', ')}s` : 'Picture keeps moving');
   if (e.audio) {
     const I = Number(/I:\s+(-?[\d.]+) LUFS/.exec(dec.err.slice(dec.err.lastIndexOf('Summary:')))?.[1]), tp = Number(/Peak:\s+(-?[\d.]+) dBFS/.exec(dec.err.slice(dec.err.lastIndexOf('Summary:')))?.[1]), sil = [...dec.err.matchAll(/silence_start: (-?[\d.]+)/g)].map((m) => Number(m[1])).filter((s) => s < len - 2 && s > 0.3);

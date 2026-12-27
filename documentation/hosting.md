@@ -7,7 +7,8 @@ The hosted version is the same studio with accounts, web pages and an address Cl
 | `server.ts`, `pages.ts`, `site/` | The website, accounts, films pages and file links |
 | `oauth.ts` | Lets Claude act for an account after its owner presses Allow |
 | `tools.ts` | The studio's tools, without anything that touches a personal computer |
-| `plugin.ts`, `SKILL.md` | `sipic.zip`, the file people add to Claude: the `/sipic` command and the connection |
+| `plugin.ts`, `skill/` | The file people add to Claude: the `/sipic` command, its eight step-by-step guides and the connection |
+| `pay.ts` | Optional: asks for a payment through Razorpay before the file is downloaded |
 | `browser.ts` | A separate container that opens product websites. It holds no account data |
 | `compose.yml`, `Dockerfile`, `Caddyfile` | The server setup, with an automatic HTTPS certificate |
 
@@ -27,6 +28,20 @@ cloud/home.sh stop
 ```
 
 With `none`, everyone who connects gets a private space of their own, and anyone who knows the address can use this computer to make films, within the limits below. Set the same value in the three `vercel.json` build commands, so the public pages say the same. The service runs in closed containers and listens on this computer only; ngrok brings visitors to it. Put the ngrok address in `dest` once, it stays the same. The free ngrok plan has a monthly data limit, so move to a server when more people use it.
+
+## Ask for a payment before the download
+
+Off until you turn it on. In a terminal, on the computer that runs the service:
+
+```sh
+cloud/home.sh pay        # asks for your Razorpay key id, key secret and price
+cloud/home.sh start      # starts again with payment on
+cloud/home.sh pay off    # free again after the next start
+```
+
+The keys come from the Razorpay dashboard, under Account & Settings, API keys. Try it with test keys first. They are kept in `cache/home/pay.env`, which is never uploaded. A buyer presses Pay, pays on Razorpay's page, and comes back to a private download link that keeps working. Sipic checks Razorpay's signature before it hands over the file.
+
+This protects the file only. Anyone who already knows the connection address can still add it to Claude by hand, and if this repository is public the guides can be read in it.
 
 ## Put it on a server
 

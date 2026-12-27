@@ -41,13 +41,66 @@ test('the three Vercel settings files describe the same site', () => {
 
 test('every address of the full service is passed on by the public site, and its own pages are not', () => {
   const r = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'vercel.json'), 'utf8')).routes.find((x: any) => /^https:/.test(x.dest ?? '')), on = new RegExp(r.src);
-  for (const p of ['/connect', '/signin', '/signup', '/signout', '/reset', '/studio', '/studio/a-film', '/authorize', '/authorize/approve', '/token', '/register', '/revoke', '/mcp', '/api/p/a/upload', '/v/u/1/s/p/renders/final/a.mp4', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/sipic-plugin.zip']) assert.match(p, on);
+  for (const p of ['/connect', '/buy', '/bought', '/get/a.b', '/signin', '/signup', '/signout', '/reset', '/studio', '/studio/a-film', '/authorize', '/authorize/approve', '/token', '/register', '/revoke', '/mcp', '/api/p/a/upload', '/v/u/1/s/p/renders/final/a.mp4', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/sipic-plugin.zip']) assert.match(p, on);
   for (const p of ['/', '/privacy', '/terms', '/voices/a.mp3', '/connected', '/video.mp4']) assert.doesNotMatch(p, on);
 });
-test('a film is compared with its reference on what is measured and on its finishing touches', () => {
-  const m = (h: number, w: string, o: any = {}) => ({ scenes: [{ text: [{ text: 'Headline', heightPct: h, weight: w }] }], audio: { tempoBpm: 118 }, summary: { averageEmptySpace: 0.86, averageBrightness: 0.92, medianSceneSeconds: 2.4, palette: [{ hex: '#ffffff' }], motion: { activeShare: 0.5, eventsPerSecond: 0.7 }, ...o } });
-  const f = film([S('a', [{ id: 't', type: 'text', text: 'Light words', fill: { type: 'linear', stops: [['ink', 0], ['accent', 1]] } }, { id: 'c', type: 'shape', kind: 'rect', w: 200, h: 100, fill: 'surface', edge: { colors: ['accent'] } }])], { audio: { music: { bpm: 118 } } }), off = (x: any) => x.filter((q: any) => !q.ok).map((q: any) => q.name);
-  assert.deepEqual(off(dir.matchReference(m(9, 'medium'), m(10, 'medium'), f, ['gradient-text', 'edge-light'])), []);
-  assert.deepEqual(off(dir.matchReference(m(9, 'regular'), m(20, 'heavy', { averageEmptySpace: 0.4 }), f, ['soft-glow', 'gradient-text'])), ['Headline size', 'Headline weight', 'Empty space', 'soft glow']);
+const mt = await import('../app/match.ts');
+const beat = (n: number, start: number, length: number, o: any = {}) => ({ n, start, end: start + length, length, subject: 'words', words: 'Quick brown foxes / Halvern', layout: 'centred', centre: [0.5, 0.5], box: [0.3, 0.4, 0.7, 0.6], fill: 0.05, camera: ['still'], zoom: 0, pan: [0, 0], angle: 0, soft: 0, motionShare: 0.9, change: 0.5, enters: 'grows', join: 'carried object', joinCarry: 0.8, ...o });
+const video = (beats: any[], o: any = {}) => ({ beats, technical: { duration: beats.at(-1).end }, scenes: [{ text: [{ text: 'Headline', heightPct: 9, weight: 'medium' }] }], audio: { tempoBpm: 118 }, summary: { averageEmptySpace: 0.86, averageBrightness: 0.92, medianSceneSeconds: 2, palette: [{ hex: '#ffffff' }], motion: { activeShare: 0.5, eventsPerSecond: 0.7 }, ...o } });
+const six = (len = 2, o: any = {}) => Array.from({ length: 6 }, (_, i) => beat(i + 1, i * len, len, i === 5 ? { ...o, join: 'end' } : o)), music = { audio: { music: { bpm: 118 } } }, shape = (id: string, o: any = {}) => ({ id, type: 'shape', kind: 'rect', w: 200, h: 100, fill: 'surface', ...o });
+test('a film that does the same thing at the same pace scores full marks, a slower and flatter one does not pass', () => {
+  const f = film(Array.from({ length: 6 }, (_, i) => S(`s${i}`, [shape('c')], { duration: 2 })), music), ref = video(six());
+  assert.equal(mt.compareFilms(ref, video(six()), f).score, 100);
+  const slow = mt.compareFilms(ref, video(Array.from({ length: 4 }, (_, i) => beat(i + 1, i * 3.7, 3.7, { join: 'cut', motionShare: 0.4, change: 0.2 }))), film(Array.from({ length: 4 }, (_, i) => S(`s${i}`, [shape('c')], { duration: 3.7 })), music));
+  assert.ok(slow.score < 55, String(slow.score)); assert.ok(slow.beats.every((b) => b.length < 0.2)); assert.ok(slow.diffs.length >= 5); assert.ok(slow.diffs[0].lost >= slow.diffs[1].lost); assert.match(slow.diffs.map((d) => d.fix).join(' '), /morph/);
 });
-test('a film without a narrator is pointed out unless that was the wish', () => { const p = { assets: [] } as any, l = [{ id: 't', type: 'text', text: 'x' }], says = (f: any) => dir.filmNotes(p, f).some((n) => /no narrator/.test(n.message)); assert.ok(says(film([S('a', l)]))); assert.ok(!says(film([S('a', l, { voiceover: { text: 'Hello' } })]))); assert.ok(!says(film([S('a', l)], { audio: { voice: { provider: 'none' } } }))); });
+test('one unbroken move measured as two beats is read as one, but a cut inside it is not forgiven', () => {
+  const ref = video([beat(1, 0, 3, { join: 'cut' }), beat(2, 3, 2, { join: 'end' })]), f = film([S('a', [shape('c')], { duration: 3 }), S('b', [shape('c')], { duration: 2 })], music), halves = (join: string) => video([beat(1, 0, 1.4, { join }), beat(2, 1.4, 1.6, { join: 'cut' }), beat(3, 3, 2, { join: 'end' })]), flow = mt.compareFilms(ref, halves('camera move'), f), cut = mt.compareFilms(ref, halves('cut'), f);
+  assert.equal(flow.beats[0].length, 1); assert.deepEqual(flow.extra, []); assert.ok(flow.score > 90); assert.ok(cut.score < flow.score - 12, `${cut.score} against ${flow.score}`); assert.equal(cut.extra.length, 1);
+});
+test('a finishing touch counts by how much of the film uses it, not whether it appears once', () => {
+  const ref = video(six()), one = film(Array.from({ length: 6 }, (_, i) => S(`s${i}`, [shape('c', i ? {} : { edge: { colors: ['accent'] } })], { duration: 2 })), music), all = film(one.scenes.map((s: any) => ({ ...s, layers: [shape('c', { edge: { colors: ['accent'] } })] })), music), e = [{ name: 'edge-light', beats: [1, 2, 3, 4, 5, 6] }], part = (f: any) => mt.compareFilms(ref, video(six()), f, { effects: e }).parts.find((p) => p.name === 'Finishing touches')!.score;
+  assert.ok(part(one) < 0.25, String(part(one))); assert.equal(part(all), 1);
+  const joined = film(one.scenes.map((s: any, i: number) => (i ? { ...s, transition: { type: 'morph', carry: [{ from: 'c', to: 'c' }] } } : s))); assert.ok(mt.useOf('shape-becomes-next', joined) > 0.8); assert.ok(mt.useOf('shape-becomes-next', one) === 0);
+});
+test('a beat plan must answer every beat with the same length, the same kind of join and new words', () => {
+  const ref = six() as any[], row = (n: number, o: any = {}) => ({ ref: n, scene: `s${n}`, idea: 'A bar fills as the order moves', subject: 'object', layout: 'centred', camera: 'still', enters: 'grows', join: n === 6 ? 'end' : 'carried object', length: 2, ...o }), rows = ref.map((b) => row(b.n)), o = { words: ['Quick brown foxes', 'Halvern'], names: ['Halvern'] }, e = (r: any[], left: number[] = [], x: any = {}) => mt.planErrors(ref, r, left, { ...o, ...x }).errors.join(' ');
+  assert.equal(e(rows), ''); assert.match(e(rows.slice(1)), /beat 1/); assert.match(e([row(1, { length: 3.7 }), ...rows.slice(1)]), /too long/); assert.match(e([row(1, { join: 'cut' }), ...rows.slice(1)]), /different kind of join/);
+  assert.match(e([row(1, { words: 'Quick brown foxes run' }), ...rows.slice(1)]), /own words/); assert.match(e([row(1, { words: 'Better than Halvern' }), ...rows.slice(1)]), /own words/); assert.equal(e([row(1, { words: 'Orders, on time' }), ...rows.slice(1)]), '');
+  assert.match(e(rows.slice(3), [1, 2, 3]), /left_out drops/); assert.equal(e(rows.slice(3), [1, 2, 3], { target: 6 }), ''); assert.match(mt.planErrors([{ ...ref[0], angle: 18 }] as any, [row(1, { join: 'end' })] as any, [], o).warnings.join(), /angle/);
+});
+test('the voice follows the reference unless the user asked for narration', () => {
+  const p = (lead?: string) => ({ assets: [], reference: lead ? { lead } : undefined }) as any, l = [{ id: 't', type: 'text', text: 'x' }], long = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty more', says = (q: any, f: any) => dir.filmNotes(q, f).filter((n) => /spoken words|narrat/.test(n.message)).map((n) => n.level), voiced = film([S('a', l, { voiceover: { text: long } })]);
+  assert.deepEqual(says(p('music'), voiced), ['error']); assert.deepEqual(says(p('music'), film([S('a', l)])), []); assert.deepEqual(says(p('music'), film([S('a', l, { voiceover: { text: 'Know before you go.' } })])), []); assert.deepEqual(says(p('music'), film(voiced.scenes, { audio: { voice: { asked: true } } })), []); assert.deepEqual(says(p('voice'), film([S('a', l)])), ['warning']); assert.deepEqual(says(p('voice'), voiced), []);
+});
+test('a morph must name real layers, and the carried layer keeps no entrance or exit of its own', () => {
+  const a = S('a', [shape('btn', { exit: { type: 'fade' } })]), b = (to: string) => S('b', [shape('card', { at: 0.5, enter: { type: 'rise' } })], { transition: { type: 'morph', carry: [{ from: 'btn', to }] } }), bad = (f: any) => dir.filmNotes({ assets: [] } as any, f).filter((n) => n.level === 'error' && /morph/.test(n.message)).length;
+  assert.equal(bad(film([a, b('card')])), 0); assert.equal(bad(film([a, b('ghost')])), 1); const c = compile(film([a, b('card')])).film; assert.equal(c.scenes[0].layers[0].exit, undefined); assert.equal(c.scenes[1].layers[0].enter, undefined); assert.equal(c.scenes[1].layers[0].at, undefined);
+});
+
+test('the /sipic guides link to each other, name real tools, and their recipes are valid scenes', async () => {
+  const d = path.join(import.meta.dirname, '../cloud/skill'), files = ['SKILL.md', ...fs.readdirSync(path.join(d, 'guides')).map((f) => `guides/${f}`)], names = new Set([...(await import('../app/studio.ts')).tools.map((x) => x.name), 'get_upload_link']); let recipes = 0; const main = fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8');
+  for (const f of files) {
+    const s = fs.readFileSync(path.join(d, f), 'utf8'); if (f !== 'SKILL.md') assert.ok(main.includes(`](${f})`), `SKILL.md does not link ${f}`);
+    for (const [, to] of s.matchAll(/\]\(([^)]+\.md)\)/g)) assert.ok(fs.existsSync(path.join(d, path.dirname(f), to)), `${f} links to a missing ${to}`);
+    for (const [, n] of s.matchAll(/`([a-z]+(?:_[a-z]+)+)`/g)) if (!['do_not_copy', 'accept_score'].includes(n)) assert.ok(names.has(n), `${f} names ${n}, which does not exist`);
+    for (const [, j] of s.matchAll(/```json\n([\s\S]*?)```/g)) { recipes++; const v = film(JSON.parse(j), { audio: { voice: { provider: 'none' } } }), bad = dir.filmNotes({ assets: [] } as any, v).filter((n) => n.level === 'error'); assert.deepEqual(bad, [], `${f}: ${JSON.stringify(bad)}`); compile(v); }
+  }
+  assert.ok(recipes >= 8);
+});
+const CAM = { position: [[0, [0, 1, 8]]] };
+test('every ready object and light set-up is a valid scene, is in the guide, and own values win over a look', async () => {
+  const { MODELS, LOOKS } = await import('../renderer/kit.ts'), g = (await import('../app/guide.ts')).guide('realism');
+  for (const m of Object.keys(MODELS)) { film([S('a', [{ id: 'l', type: 'three', camera: CAM, objects: [{ id: 'o', model: m }] }])]); assert.ok(MODELS[m].parts({ c: '#888888', a: '#ffffff' } as any).length, m); assert.ok(g.includes(`- ${m}: `), m); }
+  for (const k of Object.keys(LOOKS)) { film([S('a', [{ id: 'l', type: 'three', camera: CAM, look: k, objects: [{ id: 'o', geometry: 'sphere' }] }])]); assert.ok(g.includes(`- ${k}: `), k); }
+  assert.throws(() => film([S('a', [{ id: 'l', type: 'three', camera: CAM, look: 'moonbase', objects: [{ id: 'o', geometry: 'sphere' }] }])])); assert.throws(() => film([S('a', [{ id: 'l', type: 'three', camera: CAM, objects: [{ id: 'o', model: 'spaceship' }] }])]));
+});
+test('3D shots count as real screens, moving light, edge light, soft focus and flights only when they are', () => {
+  const E = dir.EFFECTS, L = (o: any) => film([S('a', [{ id: 'l', type: 'three', camera: CAM, objects: [{ id: 'o', model: 'laptop', ...o.object }], ...o.layer }])]), has = (n: string, o: any) => { const f = L(o); return Boolean(E[n].has(f.scenes[0].layers[0], f.scenes[0], f)); }, still = [[0, [0, 0, 8]]], far = [[0, [0, 0, 9]], [2, [0, 0, 3], 'smooth']];
+  assert.ok(has('real-interface', { object: { material: { texture: 'shot' } } })); assert.ok(!has('real-interface', { object: {} }));
+  assert.ok(has('fly-through', { layer: { camera: { position: far } } })); assert.ok(!has('fly-through', { layer: { camera: { position: still } } }));
+  assert.ok(has('depth-of-field', { layer: { camera: { position: still, aperture: 2 } } })); assert.ok(!has('depth-of-field', { layer: { camera: { position: still, aperture: 0.2 } } }));
+  assert.ok(has('edge-light', { layer: { lights: { rim: 3 } } })); assert.ok(!has('edge-light', { layer: { lights: { rim: 0.5 } } }));
+  assert.ok(has('light-sweep', { layer: { lights: { spots: [{ position: [[0, [0, 3, 0]], [2, [5, 3, 0], 'smooth']] }] } } })); assert.ok(!has('light-sweep', { layer: { lights: { spots: [{ position: [[0, [0, 3, 0]]] }] } } }));
+});
+test('what blocks a film is listed before smaller notes', () => { const t = dir.fmt([{ level: 'advice', where: 'a', message: '1' }, { level: 'warning', where: 'b', message: '2' }, { level: 'error', where: 'c', message: '3' }]); assert.deepEqual(t.split('\n').map((x) => x.split(' ')[1]), ['ERROR', 'WARNING', 'ADVICE']); });

@@ -45,7 +45,8 @@ function resolveIn(node: any, ctx: any): any {
     if (v === undefined) continue;
     if (TIME_KEYS.has(k) && k !== 'at' || (k === 'at' && (typeof v === 'number' || (typeof v === 'string' && node.stops === undefined)))) out[k] = resolveTime(v as any, ctx);
     else if (k === 'keys' || k === 'camera' && !(v as any)?.position) out[k] = Object.fromEntries(Object.entries(v as any).map(([p, ks]) => [p, (ks as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]])]));
-    else if (['position', 'rotation', 'scale', 'lookAt'].includes(k) && Array.isArray(v) && Array.isArray(v[0])) out[k] = (v as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]]);
+    else if (k === 'params') out[k] = (v as any[]).map((p) => (Array.isArray(p) ? p.map((q: any) => [resolveTime(q[0], ctx), q[1], q[2]]) : p));
+    else if (['position', 'rotation', 'scale', 'lookAt', 'focus', 'to', 'power', 'spread', 'swap'].includes(k) && Array.isArray(v) && Array.isArray(v[0])) out[k] = (v as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]]);
     else out[k] = resolveIn(v, ctx);
   }
   return out;
@@ -57,12 +58,14 @@ export function compile(film: FilmT, voice: VoiceMap = {}): { film: Compiled; wa
   const warnings: string[] = [];
   const bpm = film.audio?.music?.bpm ?? 100, fps = film.format.fps;
   let start = 0;
-  const scenes = film.scenes.map((s) => {
+  // An object that is carried between scenes neither leaves the first nor arrives in the second: the join moves it.
+  const carried = (i: number, layers: any[]) => { const go = new Set(film.scenes[i + 1]?.transition?.type === 'morph' ? film.scenes[i + 1].transition!.carry?.map((c) => c.from) : []), come = new Set(film.scenes[i].transition?.type === 'morph' ? film.scenes[i].transition!.carry?.map((c) => c.to) : []); return !go.size && !come.size ? layers : layers.map((l) => { const o = { ...l }; if (go.has(l.id)) { delete o.exit; delete o.until; } if (come.has(l.id)) { delete o.enter; delete o.at; } return o; }); };
+  const scenes = film.scenes.map((s, i) => {
     const frames = Math.max(1, Math.round(s.duration * fps));
     const duration = frames / fps;
     const v = voice[s.id] ? { ...voice[s.id], offset: s.voiceover?.offset ?? 0.3 } : undefined;
     const ctx = { duration, start: start / fps, bpm, voice: v, where: `scene ${s.id}`, warn: (m: string) => { if (!warnings.includes(m)) warnings.push(m); } };
-    const r = resolveIn({ layers: s.layers, camera: s.camera, sfx: s.sfx ?? [] }, ctx);
+    const r = resolveIn({ layers: carried(i, s.layers), camera: s.camera, sfx: s.sfx ?? [] }, ctx);
     const out = { ...s, ...r, duration, frames, startFrame: start, start: start / fps, transition: s.transition ?? { type: 'cut' } };
     if (v) {
       const end = v.offset + v.duration;

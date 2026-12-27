@@ -42,7 +42,7 @@ export const ShapeLayer: React.FC<{ l: any; t: number; draw: number }> = ({ l, t
   const grad = l.fill && typeof l.fill !== 'string';
   const box = l.kind === 'rect' || l.kind === 'ellipse';
   return <div style={{ position: 'relative', width: w, height: h }}>
-    {box && l.fill ? <div style={{ position: 'absolute', inset: 0, background: fill(l.fill, theme), borderRadius: l.kind === 'ellipse' ? '50%' : r, boxShadow: l.shadow, opacity: l.enter?.type === 'draw' ? draw : 1 }} /> : null}
+    {box && l.fill ? <div style={{ position: 'absolute', inset: 0, background: l.kind === 'ellipse' ? fill(l.fill, theme).replace('(circle at', '(ellipse at') : fill(l.fill, theme), borderRadius: l.kind === 'ellipse' ? '50%' : r, boxShadow: l.shadow, opacity: l.enter?.type === 'draw' ? draw : 1 }} /> : null}
     {(sw > 0 || l.kind === 'polygon') ? <svg width={Math.max(1, w)} height={Math.max(1, h)} style={{ position: 'absolute', left: 0, top: 0, overflow: 'visible' }}>
       {grad && l.kind === 'polygon' ? <defs><GradDef id={gid} f={l.fill} /></defs> : null}
       {l.kind === 'rect' ? <rect width={w} height={h} rx={r} {...sp} /> : l.kind === 'ellipse' || l.kind === 'ring' ? <ellipse cx={w / 2} cy={h / 2} rx={w / 2} ry={h / 2} transform={`rotate(-90 ${w / 2} ${h / 2})`} {...sp} />
@@ -91,7 +91,9 @@ function drawEl(el: Element, p: number) {
 export const SvgLayer: React.FC<{ l: any; t: number; draw: number }> = ({ l, t, draw }) => {
   const { film: { theme }, assets, unit } = useFilm();
   const ref = useRef<HTMLDivElement>(null);
-  const html = l.markup ?? assets[l.asset]?.svg ?? '';
+  // Two drawings on one frame may both call something "a". Each keeps its own names, or they would borrow each other's gradients and masks.
+  const own = `s${useId().replace(/\W/g, '')}-`, raw: string = l.markup ?? assets[l.asset]?.svg ?? '';
+  const html = useMemo(() => { const ids = new Set(Array.from(raw.matchAll(/\sid=(['"])([^'"]+)\1/g), (m) => m[2])); return !ids.size ? raw : raw.replace(/(\sid=['"])([^'"]+)/g, `$1${own}$2`).replace(/(url\(['"]?#|href=['"]#)([^'")]+)/g, (m, a, b) => (ids.has(b) ? a + own + b : m)).replace(/<style[\s\S]*?<\/style>/g, (s) => s.replace(/#([\w-]+)(?=[^{}]*\{)/g, (m, b) => (ids.has(b) ? `#${own}${b}` : m))); }, [raw, own]);
   const vars = useMemo(() => Object.fromEntries(Object.entries(theme.colors).map(([k, v]) => [`--${k}`, v])), [theme]);
   useLayoutEffect(() => {
     const root = ref.current?.querySelector('svg');
@@ -102,7 +104,14 @@ export const SvgLayer: React.FC<{ l: any; t: number; draw: number }> = ({ l, t, 
     if (l.enter?.type === 'draw') drawEl(root, draw);
     for (const p of l.parts ?? []) {
       let els: Element[] = [];
-      try { els = Array.from(root.querySelectorAll(p.select)); } catch { /* invalid selectors are rejected at submit time */ }
+      // A part that was drawn in place with its own transform keeps it: the place moves to a wrapper and the animation plays inside.
+      const found: Map<string, Element[]> = ((root as any).sipicParts ??= new Map());
+      if (found.has(p.select)) els = found.get(p.select)!;
+      else {
+        try { els = Array.from(root.querySelectorAll(p.select.replace(/#(?=[\w-])/g, `#${own}`))); } catch { /* invalid selectors are rejected at submit time */ }
+        for (const q of els) { const at = q.getAttribute('transform'); if (!at) continue; const g = document.createElementNS('http://www.w3.org/2000/svg', 'g'); g.setAttribute('transform', at); q.replaceWith(g); g.append(q); q.removeAttribute('transform'); }
+        found.set(p.select, els);
+      }
       els.forEach((el, i) => {
         const e = el as SVGElement;
         const f = animState({ ...p, at: p.at ?? l.at ?? 0 }, t, theme, unit, i * (p.enter?.stagger ?? 0.06), undefined);

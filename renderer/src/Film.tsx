@@ -22,14 +22,20 @@ const SELF_ENTER = new Set(['text', 'number', 'chart']); // these animate their 
 
 const BOXED = new Set(['shape', 'image', 'screen', 'video']);
 /** Coloured light under a layer and a gradient rim around it. */
+/** Lets a layer melt away towards its sides, like a panel sinking into the dark. */
+const softEdge = (f: any): React.CSSProperties => { const g = [f.bottom ? `linear-gradient(to top, transparent, #000 ${f.bottom * 100}%)` : '', f.top ? `linear-gradient(to bottom, transparent, #000 ${f.top * 100}%)` : '', f.left ? `linear-gradient(to right, transparent, #000 ${f.left * 100}%)` : '', f.right ? `linear-gradient(to left, transparent, #000 ${f.right * 100}%)` : ''].filter(Boolean).join(', '); return g ? { maskImage: g, maskComposite: 'intersect' } : {}; };
 const Lit: React.FC<{ l: any; t: number; children: React.ReactNode }> = ({ l, t, children }) => {
   const { film: { theme }, unit } = useFilm(), g = l.glow, e = l.edge, boxed = BOXED.has(l.type) && l.kind !== 'line' && l.kind !== 'polygon';
+  const gs = l.type === 'shape' ? l.glass : undefined;
   const cs = (c: string[]) => (c.length > 1 ? c : [c[0], c[0]]).map((x) => color(x, theme)).join(', ');
+  // A line drawing glows along its line, never across its empty middle.
+  if (g && l.type === 'shape' && (l.kind === 'ring' || (!l.fill && l.stroke))) { const b = g.blur ?? 48 * unit, o = (g.opacity ?? 0.5) * 100, sh = (c: string, r: number) => `drop-shadow(0 ${g.y ?? 0}px ${r}px color-mix(in srgb, ${color(c, theme)} ${o}%, transparent))`; children = <div style={{ width: '100%', height: '100%', filter: `${sh(g.colors[0], b / 14)} ${sh(g.colors[0], b / 5)} ${sh(g.colors[1] ?? g.colors[0], b / 2)}` }}>{children}</div>; if (!e) return <>{children}</>; return <Lit l={{ ...l, glow: undefined }} t={t}>{children}</Lit>; }
   if (!boxed) return g ? <div style={{ width: '100%', height: '100%', filter: `drop-shadow(0 ${g.y ?? 24 * unit}px ${(g.blur ?? 48 * unit) / 2}px color-mix(in srgb, ${color(g.colors[0], theme)} ${(g.opacity ?? 0.5) * 100}%, transparent))` }}>{children}</div> : <>{children}</>;
   const r = l.kind === 'ellipse' || l.kind === 'ring' ? '50%' : l.type === 'screen' ? screenRadius(l, theme, unit) : key(l.keys?.radius, t, l.radius ?? 0), sp = g?.spread ?? 0;
   return <div style={{ position: 'relative', width: '100%', height: '100%' }}>
     {g ? <div style={{ position: 'absolute', inset: -sp, borderRadius: r, background: `linear-gradient(90deg, ${cs(g.colors)})`, filter: `blur(${g.blur ?? 48 * unit}px)`, transform: `translateY(${g.y ?? 30 * unit}px)`, opacity: g.opacity ?? 0.45 }} /> : null}
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>{children}</div>
+    {gs ? <><div style={{ position: 'absolute', inset: 0, borderRadius: r, background: `radial-gradient(120% 130% at ${(gs.from?.[0] ?? 0.2) * 100}% ${(gs.from?.[1] ?? -0.1) * 100}%, ${color(gs.light ?? 'ink/30', theme)} 0%, transparent 62%), ${color(gs.tint ?? 'ink/6', theme)}` }} /><div style={{ position: 'absolute', inset: 0, borderRadius: r, boxShadow: `inset 0 ${1.2 * unit}px ${1 * unit}px ${color(gs.rim ?? 'ink/50', theme)}, inset 0 0 ${26 * unit}px ${color(gs.light ?? 'ink/30', theme)}`, opacity: 0.55 }} /></> : null}
     {e ? <div style={{ position: 'absolute', inset: 0, borderRadius: r, padding: e.width ?? 3 * unit, background: `linear-gradient(${e.angle ?? 120}deg, ${cs(e.colors)})`, mask: 'linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)', pointerEvents: 'none' }} /> : null}
   </div>;
 };
@@ -39,7 +45,7 @@ function smear(l: any, t: number, w: number, h: number, at: (t: number) => numbe
   const x = Math.abs(d[0] * c - d[1] * s) + Math.abs(d[2]) * rad * h * 0.3 + Math.abs(d[4]) * rad * w * 0.3 + Math.abs(d[5]) * w * 0.25, y = Math.abs(d[0] * s + d[1] * c) + Math.abs(d[2]) * rad * w * 0.3 + Math.abs(d[3]) * rad * h * 0.3 + Math.abs(d[5]) * h * 0.25;
   return [Math.min(80, x * 0.29 * k), Math.min(80, y * 0.29 * k)];
 }
-export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string; room?: boolean }> = React.memo(({ l, t, end, tag, room }) => {
+export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string; room?: boolean; dim?: number }> = React.memo(({ l, t, end, tag, room, dim = 1 }) => {
   const mid = useId().replace(/:/g, '');
   const { film: { theme, format }, unit } = useFilm();
   const until = l.until;
@@ -51,7 +57,9 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string;
   const fo = l.follow ? along(l.follow, t) : { x: 0, y: 0, r: 0 };
   const rx = key(k.rotateX, t, l.rotateX ?? 0), ry = key(k.rotateY, t, l.rotateY ?? 0), rz = fo.r + key(k.rotate, t, l.rotate ?? 0), s = key(k.scale, t, l.scale ?? 1);
   const sx = s * key(k.scaleX, t, 1), sy = s * key(k.scaleY, t, 1), dx = fo.x + key(k.x, t, 0), dy = fo.y + key(k.y, t, 0), blur = (l.blur ?? 0) * (k.blur ? 0 : 1) + key(k.blur, t, 0);
-  const op = (l.opacity ?? 1) * key(k.opacity, t, 1), dz = key(k.z, t, l.z ?? 0), space = l.type === 'group' && l.space, mb = space ? 0 : l.motionBlur ?? theme.motion?.motionBlur ?? 0;
+  // Frosted glass only sees what is behind it while nothing around it is faded or filtered, so its group hands fading down to the children.
+  const pane = l.type === 'shape' && !!l.glass, frosty = l.type === 'group' && !l.space && l.children.some((c: any) => c.type === 'shape' && c.glass);
+  const op = (l.opacity ?? 1) * key(k.opacity, t, 1) * (frosty ? 1 : dim) * (pane ? f.opacity : 1), dz = key(k.z, t, l.z ?? 0), space = l.type === 'group' && l.space, mb = space || frosty || pane ? 0 : l.motionBlur ?? theme.motion?.motionBlur ?? 0;
   if (op <= 0.0005) return null;
   const tf = [`translate(${-a[0]}%, ${-a[1]}%)`];
   if (dx || dy) tf.push(`translate3d(${dx}px, ${dy}px, 0)`);
@@ -81,16 +89,17 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string;
     case 'chart': body = <ChartLayer l={l} t={t} />; break;
     case 'shader': body = <ShaderLayer l={l} t={t} w={lw} h={lh} />; break;
     case 'three': body = <ThreeLayer l={l} t={t} w={lw} h={lh} />; break;
-    case 'group': body = l.children.map((ch: any) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} room={!!l.space} />); break;
+    case 'group': body = l.children.map((ch: any) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} room={!!l.space} dim={frosty ? op * f.opacity * dim : 1} />); break;
     case 'cloner': body = <ClonerLayer l={l} t={t} end={end} tag={tag} />; break;
   }
-  if (l.glow || l.edge) body = <Lit l={l} t={t}>{body}</Lit>;
-  const [mx, my] = mb ? smear(l, t, lw, lh, (q) => { const e = own ? FX0 : animState(l, q, theme, unit, 0, exitEnd), g = l.follow ? along(l.follow, q) : { x: 0, y: 0, r: 0 }; return [g.x + key(k.x, q, 0) + e.x, g.y + key(k.y, q, 0) + e.y, g.r + key(k.rotate, q, l.rotate ?? 0), key(k.rotateX, q, l.rotateX ?? 0) + e.rotateX, key(k.rotateY, q, l.rotateY ?? 0), key(k.scale, q, l.scale ?? 1) * e.scale]; }, mb) : [0, 0], blurred = mx + my > 0.8;
-  const inner = space ? { transformStyle: 'preserve-3d' as const } : fxStyle(f);
+  if (l.glow || l.edge || l.glass) body = <Lit l={l} t={t}>{body}</Lit>;
+  const [mx, my] = mb ? smear(l, t, lw, lh, l._at ?? ((q: number) => { const e = own ? FX0 : animState(l, q, theme, unit, 0, exitEnd), g = l.follow ? along(l.follow, q) : { x: 0, y: 0, r: 0 }; return [g.x + key(k.x, q, 0) + e.x, g.y + key(k.y, q, 0) + e.y, g.r + key(k.rotate, q, l.rotate ?? 0), key(k.rotateX, q, l.rotateX ?? 0) + e.rotateX, key(k.rotateY, q, l.rotateY ?? 0), key(k.scale, q, l.scale ?? 1) * e.scale]; }), mb) : [0, 0], blurred = mx + my > 0.8;
+  const inner = space ? { transformStyle: 'preserve-3d' as const } : { ...fxStyle(f), ...(pane || frosty ? { opacity: undefined } : {}), ...(pane ? { transform: undefined } : {}) };
+  if (pane) tf.push(fxStyle(f).transform as string ?? '');
   const isText = l.type === 'text' || l.type === 'number';
   const masked = f.unitShift ? { clipPath: 'inset(0)' } : null;
   return <div data-layer={l.id} data-kind={l.type} {...(isText ? { 'data-q': `${tag ?? ''}/${l.id}`, 'data-flags': `${l.allowOverlap ? 'o' : ''}${l.decorative || l.marquee ? 'd' : ''}` } : {})}
-    style={{ position: 'absolute', left: css(l.x ?? 0), top: css(l.y ?? 0), width: k.w ? box.w : sized || isText ? css(W) : undefined, height: k.h ? box.h : sized ? (autoImg ? undefined : css(H)) : undefined, opacity: op, transform: tf.join(' '), filter: [blurred ? `url(#${mid})` : '', blur > 0.05 ? `blur(${blur}px)` : ''].join(' ').trim() || undefined, transformStyle: space ? 'preserve-3d' : undefined, mixBlendMode: l.blend as any, clipPath: clip }}>
+    style={{ position: 'absolute', left: css(l.x ?? 0), top: css(l.y ?? 0), width: k.w ? box.w : sized || isText ? css(W) : undefined, height: k.h ? box.h : sized ? (autoImg ? undefined : css(H)) : undefined, opacity: frosty ? undefined : op, transform: tf.join(' '), filter: [blurred ? `url(#${mid})` : '', blur > 0.05 ? `blur(${blur}px)` : ''].join(' ').trim() || undefined, transformStyle: space ? 'preserve-3d' : undefined, mixBlendMode: l.blend as any, clipPath: clip, ...(l.glass && l.type === 'shape' ? { backdropFilter: `blur(${l.glass.blur ?? 22 * unit}px) saturate(1.35)`, borderRadius: l.kind === 'ellipse' ? '50%' : key(k.radius, t, l.radius ?? 0) } : {}), ...(l.fadeOut ? softEdge(l.fadeOut) : {}) }}>
     <div style={{ width: '100%', height: '100%', ...inner, ...masked }}>{masked ? <div style={{ width: '100%', height: '100%', transform: `translateY(${clamp(f.unitShift, -1, 1) * 100}%)` }}>{body}</div> : body}</div>
     {blurred ? <svg width={0} height={0} style={{ position: 'absolute' }}><filter id={mid} x="-60%" y="-60%" width="220%" height="220%" colorInterpolationFilters="sRGB"><feGaussianBlur stdDeviation={`${mx.toFixed(2)} ${my.toFixed(2)}`} /></filter></svg> : null}
   </div>;
@@ -108,18 +117,57 @@ const ClonerLayer: React.FC<{ l: any; t: number; end: number; tag?: string }> = 
   return <>{out}</>;
 };
 
-export const SceneView: React.FC<{ s: any; t: number }> = ({ s, t }) => {
-  const { film: { theme, format } } = useFilm();
+/** Where a layer sits in the frame at a moment: centre, size, corner radius and turn, with the scene's camera already applied. */
+function poseOf(l: any, s: any, t: number, F: any, unit: number, assets: any, theme: any) {
+  const px = (v: any, full: number, d = 0) => (typeof v === 'string' ? (parseFloat(v) / 100) * full : v ?? d), k = l.keys ?? {}, a = ANCH[l.anchor ?? 'tl'], fo = l.follow ? along(l.follow, t) : { x: 0, y: 0, r: 0 }, as = assets[l.asset], isText = l.type === 'text' || l.type === 'number';
+  let w = key(k.w, t, px(l.w, F.width, NaN)), h = key(k.h, t, px(l.h, F.height, NaN));
+  if (isText) { const r = role(theme, l.role ?? (l.type === 'number' ? 'display' : undefined)), size = l.size ?? 48, x = (document.createElement('canvas').getContext('2d'))!, ls = String(l.text ?? `${l.prefix ?? ''}${l.to}${l.suffix ?? ''}`).replace(/\*/g, '').split('\n'); x.font = `${l.weight ?? r.weight ?? 400} ${size}px ${fontCss(l.font ?? r.font)}`; const tw = Math.max(...ls.map((q) => x.measureText(q).width + q.length * size * (l.tracking ?? r.tracking ?? 0))); if (Number.isNaN(w)) w = tw; h = ls.length * size * (l.leading ?? r.leading ?? 1.1); }
+  if (Number.isNaN(w)) w = l.size ?? (l.type === 'screen' ? 1000 : ['group', 'image', 'video'].includes(l.type) ? F.width : 200);
+  if (Number.isNaN(h)) h = l.type === 'screen' && as ? (w * (as.h ?? 9)) / (as.w ?? 16) + (l.frame === 'browser' ? 46 : l.frame === 'phone' || l.frame === 'tablet' || l.frame === 'none' ? 0 : 34) * unit : l.type === 'image' && as?.w ? (w * as.h) / as.w : l.size ?? (l.type === 'group' ? F.height : l.type === 'shape' && l.kind === 'line' ? 4 : 200);
+  const sc = key(k.scale, t, l.scale ?? 1), sx = sc * key(k.scaleX, t, 1), sy = sc * key(k.scaleY, t, 1), r0 = l.kind === 'ellipse' || l.kind === 'ring' ? Math.min(w, h) / 2 : l.type === 'screen' ? screenRadius(l, theme, unit) : key(k.radius, t, l.radius ?? 0);
+  let x = px(l.x, F.width) + fo.x + key(k.x, t, 0) - (a[0] / 100) * w + w / 2, y = px(l.y, F.height) + fo.y + key(k.y, t, 0) - (a[1] / 100) * h + h / 2, rz = fo.r + key(k.rotate, t, l.rotate ?? 0), z = 1;
+  const c = s.camera, d = l.depth ?? 1;
+  if (c && d) { const cs = Math.pow(key(c.scale, t, 1), d) * dolly(c, l, t, unit).k, cr = key(c.rotate, t, 0) * d, q = (cr * Math.PI) / 180, X = x - F.width / 2 - key(c.x, t, 0) * d, Y = y - F.height / 2 - key(c.y, t, 0) * d; x = F.width / 2 + cs * (X * Math.cos(q) - Y * Math.sin(q)); y = F.height / 2 + cs * (X * Math.sin(q) + Y * Math.cos(q)); rz += cr; z = cs; }
+  return { x, y, w: w * sx * z, h: h * sy * z, r: r0 * Math.min(sx, sy) * z, rx: key(k.rotateX, t, l.rotateX ?? 0) + (c && d ? key(c.rotateX, t, 0) : 0), ry: key(k.rotateY, t, l.rotateY ?? 0) + (c && d ? key(c.rotateY, t, 0) : 0), rz, o: (l.opacity ?? 1) * key(k.opacity, t, 1), w0: w, h0: h };
+}
+type Pose = ReturnType<typeof poseOf>;
+const between = (a: Pose, b: Pose, p: number): Pose => { const m = (k: keyof Pose) => mix(a[k], b[k], p), g = (k: keyof Pose) => (a[k] > 0 && b[k] > 0 ? Math.exp(mix(Math.log(a[k]), Math.log(b[k]), p)) : m(k)); return { x: m('x'), y: m('y'), w: g('w'), h: g('h'), r: m('r'), rx: m('rx'), ry: m('ry'), rz: m('rz'), o: 1, w0: 1, h0: 1 }; };
+/** One object on its way from its place in the last scene to its place in this one. Both looks share every position, size, corner and angle, so the eye sees a single thing change. */
+const Carried: React.FC<{ from: any; to: any; prev: any; cur: any; t: number; d: number; e: any }> = ({ from, to, prev, cur, t, d, e }) => {
+  const { assets, unit, film: { theme, format } } = useFilm(), at = (q: number) => between(poseOf(from, prev, prev.duration + q, format, unit, assets, theme), poseOf(to, cur, q, format, unit, assets, theme), ease(e ?? [0.45, 0, 0.1, 1])(clamp(q / d)));
+  const P = at(t), p = ease('ease-in-out')(clamp(t / d)), A = poseOf(from, prev, prev.duration + t, format, unit, assets, theme), B = poseOf(to, cur, t, format, unit, assets, theme), solid = BOXED.has(to.type) && to.kind !== 'line' && to.kind !== 'ring' && to.kind !== 'polygon' && (to.type !== 'shape' || !!to.fill) && (to.opacity ?? 1) > 0.95;
+  const speed = (q: number) => { const v = at(clamp(q, 0, d)); return [v.x, v.y, v.rz, v.rx, v.ry, Math.sqrt(Math.max(1, v.w * v.h)) / Math.sqrt(Math.max(1, P.w * P.h))]; };
+  const put = (l: any, N: Pose, o: number, tt: number) => {
+    const box = BOXED.has(l.type) && l.kind !== 'line' && l.kind !== 'ring' && l.kind !== 'polygon', { follow: _f, enter: _e, exit: _x, until: _u, at: _a, ...rest } = l, keep = l.type === 'path' || l.type === 'svg' ? { trimStart: l.keys?.trimStart, trimEnd: l.keys?.trimEnd } : {};
+    const q: any = { ...rest, ...(l === from && l.glow ? { glow: { ...l.glow, opacity: (l.glow.opacity ?? 0.45) * (1 - p) } } : {}), id: `${l.id}`, x: P.x, y: P.y, anchor: 'c', rotateX: P.rx, rotateY: P.ry, rotate: P.rz, opacity: 1, depth: 0, z: 0, decorative: true, keys: Object.fromEntries(Object.entries(keep).filter(([, v]) => v)), _at: speed, ...(box ? { w: P.w, h: P.h, scale: 1, radius: P.r, ...(l.kind === 'ellipse' ? { kind: 'rect' } : {}) } : { scale: Math.sqrt((P.w * P.h) / Math.max(1, N.w0 * N.h0)) }) };
+    return o > 0.001 ? <AbsoluteFill key={l.id + (l === from ? '-a' : '-b')} style={{ opacity: o }}><LayerView l={q} t={tt} end={1e6} tag="carried" /></AbsoluteFill> : null;
+  };
+  return <>{put(from, A, solid ? (p >= 0.995 ? 0 : 1) * A.o : A.o * (1 - clamp((p - 0.3) / 0.45)), prev.duration + t)}{put(to, B, clamp(solid ? (p - 0.1) / 0.75 : (p - 0.35) / 0.45) * B.o, t)}</>;
+};
+/** How a camera that moves forward changes a layer: its size on screen, and how far out of focus it is. */
+function dolly(c: any, l: any, t: number, unit: number) {
+  const P = 1800 * unit, z = l.z ?? 0, cz = key(c?.z, t, 0), near = P - (z + cz), k = near > 1 ? (P - Math.min(z, P * 0.98)) / near : 1e3;
+  const ap = c?.aperture || c?.focus ? key(c?.aperture, t, 10) : 0, blur = Math.min(60, (ap * unit * Math.abs(z - key(c?.focus, t, 0))) / 300);
+  return { k, blur, o: near < P * 0.22 ? clamp((near - P * 0.07) / (P * 0.15)) : 1 }; // a layer the camera passes through fades just before it would fill the lens
+}
+/** lens: an extra camera a join adds on top; it moves near layers more than far ones. */
+export const SceneView: React.FC<{ s: any; t: number; bare?: boolean; only?: (id: string) => boolean; lens?: { s: number; blur: number; o: string } }> = ({ s, t, bare, only, lens }) => {
+  const { film: { theme, format }, unit } = useFilm();
   const c = s.camera, cx = key(c?.x, t, 0), cy = key(c?.y, t, 0), cs = key(c?.scale, t, 1), cr = key(c?.rotate, t, 0);
-  return <AbsoluteFill style={{ background: fill(s.background ?? 'background', theme), overflow: 'hidden' }}>
+  const crx = key(c?.rotateX, t, 0), cry = key(c?.rotateY, t, 0);
+  return <AbsoluteFill style={{ background: bare ? undefined : fill(s.background ?? 'background', theme), overflow: bare ? undefined : 'hidden' }}>
     {s.layers.map((l: any) => {
+      if (only && !only(l.id)) return null;
       const d = l.depth ?? 1;
       const v = <LayerView key={l.id} l={l} t={t} end={s.duration} tag={s.id} />;
-      return c && d ? <div key={l.id} style={{ position: 'absolute', inset: 0, transformOrigin: `${format.width / 2}px ${format.height / 2}px`, mixBlendMode: l.blend as any, transform: `scale(${Math.pow(cs, d)}) rotate(${cr * d}deg) translate3d(${-cx * d}px, ${-cy * d}px, 0)` }}>{v}</div> : v;
+      if (!d || (!c && !lens)) return v;
+      const y = c ? dolly(c, l, t, unit) : { k: 1, blur: 0, o: 1 }, turn = crx || cry ? `perspective(${1800 * unit}px) rotateX(${crx * Math.min(1, d)}deg) rotateY(${cry * Math.min(1, d)}deg) ` : '', b = y.blur + (lens?.blur ?? 0) * Math.max(0.6, d);
+      const w = <div key={l.id} style={{ position: 'absolute', inset: 0, transformOrigin: `${format.width / 2}px ${format.height / 2}px`, mixBlendMode: l.blend as any, opacity: y.o < 1 ? y.o : undefined, filter: b > 0.3 ? `blur(${b.toFixed(2)}px)` : undefined, transform: `${turn}scale(${Math.pow(cs, d) * y.k}) rotate(${cr * d}deg) translate3d(${-cx * d}px, ${-cy * d}px, 0)` }}>{v}</div>;
+      return lens ? <div key={l.id} style={{ position: 'absolute', inset: 0, transformOrigin: lens.o, transform: `scale(${Math.pow(lens.s, 0.7 + 0.3 * d + (l.z ?? 0) / 900)})` }}>{w}</div> : w;
     })}
   </AbsoluteFill>;
 };
-const DEF_EASE: Record<string, string> = { fade: 'ease-in-out', dip: 'ease-in-out', reveal: 'cinematic', whip: 'expo-in-out', zoom: 'cinematic' };
+const DEF_EASE: Record<string, string> = { fade: 'ease-in-out', dip: 'ease-in-out', reveal: 'cinematic', whip: 'expo-in-out', zoom: 'cinematic', fly: 'expo-in-out' };
 
 const Stage: React.FC<{ i: number; t: number }> = ({ i, t }) => {
   const { film, film: { theme, format } } = useFilm();
@@ -143,6 +191,22 @@ const Stage: React.FC<{ i: number; t: number }> = ({ i, t }) => {
     case 'zoom': { const o = `${(tr.origin?.[0] ?? 0.5) * 100}% ${(tr.origin?.[1] ?? 0.5) * 100}%`; return <>{L('b', cur, { transform: `scale(${mix(0.82, 1, p)})`, transformOrigin: o })}{L('a', old, { transform: `scale(${mix(1, 2.6, p)})`, transformOrigin: o, opacity: 1 - clamp((pc - 0.25) / 0.5) })}</>; }
     case 'whip': { const sp = Math.sin(Math.PI * pc) * 70, id = `whip${i}`; return <><svg width={0} height={0} style={{ position: 'absolute' }}><filter id={id} x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation={ax === 'X' ? `${sp} 0` : `0 ${sp}`} /></filter></svg><AbsoluteFill style={{ filter: sp > 0.5 ? `url(#${id})` : undefined }}>{L('a', old, mv(-p * 100 * sg))}{L('b', cur, mv(q * 100 * sg))}</AbsoluteFill></>; }
     case 'blur': { const u = 40 * (format.width / 1920), a = clamp(raw * 2), b = clamp(raw * 2 - 0.7); return <><AbsoluteFill style={{ background: fill(s.background ?? 'background', theme) }} />{L('b', cur, { filter: b < 1 ? `blur(${(1 - b) * u}px)` : undefined, transform: `scale(${mix(1.06, 1, ease('expo-out')(raw))})` })}{a < 1 ? L('a', old, { opacity: 1 - a * a, filter: `blur(${a * u}px)`, transform: `scale(${mix(1, 1.12, a)})` }) : null}</>; }
+    case 'morph': {
+      const pairs = (tr.carry ?? []).map((c: any) => ({ from: prev.layers.find((l: any) => l.id === c.from), to: s.layers.find((l: any) => l.id === c.to) })).filter((c: any) => c.from && c.to), go = new Set(pairs.map((c: any) => c.from.id)), come = new Set(pairs.map((c: any) => c.to.id)), u = format.width / 1920;
+      const out = 1 - ease('ease-in-out')(clamp(raw / 0.5)), into = ease('ease-out')(clamp((raw - 0.3) / 0.6)), first = Math.min(...pairs.map((c: any) => s.layers.indexOf(c.to))), atop = prev.layers.slice(Math.max(0, ...pairs.map((c: any) => prev.layers.indexOf(c.from)))).map((l: any) => l.id), under = new Set(s.layers.slice(0, Math.max(0, first)).map((l: any) => l.id)), wrap = (k: string, n: React.ReactNode, o: number, b: number) => (o > 0.002 ? <AbsoluteFill key={k} style={{ opacity: o, filter: b > 0.3 ? `blur(${b}px)` : undefined }}>{n}</AbsoluteFill> : null);
+      return <AbsoluteFill style={{ overflow: 'hidden' }}><AbsoluteFill style={{ background: fill(prev.background ?? 'background', theme) }} /><AbsoluteFill style={{ background: fill(s.background ?? 'background', theme), opacity: ease('ease-in-out')(raw) }} />
+        {wrap('old', <SceneView s={prev} t={prev.duration + t} bare only={(id) => !go.has(id) && !atop.includes(id)} />, out, (1 - out) * 10 * u)}
+        {wrap('under', <SceneView s={s} t={t} bare only={(id) => under.has(id)} />, into, (1 - into) * 8 * u)}
+        {pairs.map((c: any) => <Carried key={c.to.id} {...c} prev={prev} cur={s} t={t} d={d} e={tr.ease} />)}
+        {wrap('atop', <SceneView s={prev} t={prev.duration + t} bare only={(id) => !go.has(id) && atop.includes(id)} />, 1 - clamp(raw / 0.3), clamp(raw / 0.3) * 10 * u)}
+        {wrap('over', <SceneView s={s} t={t} bare only={(id) => !under.has(id) && !come.has(id)} />, into, 0)}</AbsoluteFill>;
+    }
+    case 'fly': {
+      const o = `${(tr.origin?.[0] ?? 0.5) * 100}% ${(tr.origin?.[1] ?? 0.5) * 100}%`, u = format.width / 1920, a = clamp(p / 0.62), b = clamp((p - 0.3) / 0.7);
+      return <AbsoluteFill style={{ overflow: 'hidden' }}><AbsoluteFill style={{ background: fill(prev.background ?? 'background', theme) }} /><AbsoluteFill style={{ background: fill(s.background ?? 'background', theme), opacity: clamp(p) }} />
+        {b > 0 ? <AbsoluteFill style={{ opacity: clamp(b * 2.2) }}><SceneView s={s} t={t} bare lens={{ s: Math.exp(mix(Math.log(0.34), 0, b)), blur: (1 - b) * 16 * u, o }} /></AbsoluteFill> : null}
+        {a < 1 ? <AbsoluteFill style={{ opacity: 1 - clamp((a - 0.55) / 0.45) }}><SceneView s={prev} t={prev.duration + t} bare lens={{ s: Math.exp(a * Math.log(5)), blur: a * a * 26 * u, o }} /></AbsoluteFill> : null}</AbsoluteFill>;
+    }
     case 'split': { const c = clamp(q) * 50; return <>{L('a', old)}{L('b', cur, { clipPath: ax === 'X' ? `inset(0 ${c}%)` : `inset(${c}% 0)` })}</>; }
     case 'bars': { const n = 6, b = Array.from({ length: n }, (_, k) => { const x = clamp((raw - (k / n) * 0.3) / 0.7), a = ease('expo-in-out')(clamp(x * 2)), z = ease('expo-in-out')(clamp(x * 2 - 1)); return <div key={k} style={{ position: 'absolute', left: 0, right: 0, top: `${(k / n) * 100}%`, height: `${100 / n + 0.2}%`, background: color(tr.color ?? 'accent', theme), transformOrigin: z > 0 ? (sg > 0 ? '0 0' : '100% 0') : sg > 0 ? '100% 0' : '0 0', transform: `scaleX(${z > 0 ? 1 - z : a})` }} />; }); return <>{raw < 0.58 ? L('a', old) : L('b', cur)}{b}</>; }
   }

@@ -33,7 +33,7 @@ export const VideoLayer: React.FC<{ l: any; t: number }> = ({ l, t }) => {
 export const screenRadius = (l: any, theme: any, unit: number) => l.radius ?? (l.frame === 'phone' ? 54 * unit : l.frame === 'none' ? theme.radius ?? 0 : 16 * unit);
 /** Real product screenshots, with a camera, highlights and a cursor that live inside the picture. */
 export const ScreenLayer: React.FC<{ l: any; t: number; boxW: number; boxH?: number }> = ({ l, t, boxW, boxH }) => {
-  const { assets, film: { theme }, unit } = useFilm();
+  const { assets, film: { theme }, unit } = useFilm(), { fps } = useVideoConfig();
   const a = assets[l.asset];
   if (!a) return <Missing id={l.asset} />;
   const frame = l.frame ?? 'window', bar = frame === 'browser' ? 46 * unit : frame === 'window' ? 34 * unit : 0, bez = frame === 'phone' ? 12 * unit : frame === 'tablet' ? 18 * unit : 0;
@@ -60,7 +60,8 @@ export const ScreenLayer: React.FC<{ l: any; t: number; boxW: number; boxH?: num
     const last = cs.filter((q: any) => q.click && t >= q.at).at(-1);
     return { x, y, press: last ? clamp((t - last.at) / 0.5) : 1, o: clamp((t - cs[0].at + 0.4) / 0.4), cx: last?.x, cy: last?.y };
   })();
-  const pic = (extra: React.CSSProperties) => <Img src={a.url} style={{ position: 'absolute', left: 0, top: 0, width: iw, height: ih, maxWidth: 'none', ...extra }} />;
+  const at = { position: 'absolute' as const, left: 0, top: 0, width: iw, height: ih, maxWidth: 'none' };
+  const pic = (extra: React.CSSProperties) => (a.kind === 'video' ? <Freeze frame={Math.max(0, Math.round(((l.start ?? 0) + Math.max(0, t - (l.at ?? 0)) * (l.rate ?? 1)) * fps))}><OffthreadVideo muted src={a.url} style={{ ...at, objectFit: 'fill', ...extra }} /></Freeze> : <Img src={a.url} style={{ ...at, ...extra }} />);
   return <div style={{ width: boxW, height: vh + bar + bez * 2, borderRadius: radius, background: frame === 'phone' || frame === 'tablet' ? '#0b0b0c' : fc, boxShadow: l.shadow === false ? undefined : typeof l.shadow === 'string' ? l.shadow : `0 ${2 * unit}px ${6 * unit}px rgba(0,0,0,.10), 0 ${36 * unit}px ${90 * unit}px rgba(0,0,0,.26)`, padding: bez, boxSizing: 'border-box', position: 'relative' }}>
     {bar ? <div style={{ height: bar, display: 'flex', alignItems: 'center', padding: `0 ${16 * unit}px`, gap: 8 * unit, position: 'relative' }}>
       {[0, 1, 2].map((i) => <span key={i} style={{ width: 11 * unit, height: 11 * unit, borderRadius: 99, background: color('ink/18', theme) }} />)}

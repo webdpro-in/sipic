@@ -8,7 +8,7 @@ services:
     cap_drop: [ALL]
     cap_add: [NET_ADMIN, NET_RAW, SETUID, SETGID, SETPCAP, CHOWN, DAC_OVERRIDE, KILL]
     shm_size: 1gb
-    environment: { SIPIC_URL: "https://${SIPIC_DOMAIN:?set SIPIC_DOMAIN}", SIPIC_BROWSER: browser, SIPIC_SIGNUP: "${SIPIC_SIGNUP:-invite}", SIPIC_JOBS_AT_ONCE: "${SIPIC_JOBS_AT_ONCE:-3}", SIPIC_FILMS_PER_DAY: "${SIPIC_FILMS_PER_DAY:-40}", SIPIC_FILMS_PER_MONTH: "${SIPIC_FILMS_PER_MONTH:-10}", SIPIC_CONTACT: "${SIPIC_CONTACT:-}" }
+    environment: { SIPIC_URL: "https://${SIPIC_DOMAIN:?set SIPIC_DOMAIN}", SIPIC_BROWSER: browser, SIPIC_SIGNUP: "${SIPIC_SIGNUP:-invite}", SIPIC_JOBS_AT_ONCE: "${SIPIC_JOBS_AT_ONCE:-3}", SIPIC_FILMS_PER_DAY: "${SIPIC_FILMS_PER_DAY:-40}", SIPIC_FILMS_PER_MONTH: "${SIPIC_FILMS_PER_MONTH:-10}", SIPIC_CONTACT: "${SIPIC_CONTACT:-}", SIPIC_PRICE: "${SIPIC_PRICE:-}", RAZORPAY_KEY_ID: "${RAZORPAY_KEY_ID:-}", RAZORPAY_KEY_SECRET: "${RAZORPAY_KEY_SECRET:-}" }
     volumes: ["data:/data"]
     depends_on: [browser]
     healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"], interval: 30s, timeout: 5s, start_period: 20s }

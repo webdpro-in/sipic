@@ -17,3 +17,19 @@ for i in range(15*F):
     if n==3 and u>2.6: c=(c*((3-u)/.4)).astype(np.uint8)
     v.stdin.write(c.tobytes())
 v.stdin.close();v.wait()
+
+# One take, no cuts: a word is replaced, a bar grows into a card and stays, then the card tilts away and a new word stands alone.
+import math
+v=subprocess.Popen([FF,'-y','-v','error','-f','rawvideo','-pix_fmt','bgr24','-s',f'{W}x{H}','-r',str(F),'-i','-','-c:v','libx264','-crf','16','-pix_fmt','yuv420p',S+'/take.mp4'],stdin=subprocess.PIPE)
+def word(f,t,o=1.):
+    g=f.copy();cv2.putText(g,t,(W//2-22*len(t),H//2+20),cv2.FONT_HERSHEY_DUPLEX,2.2,(40,30,20),5,cv2.LINE_AA);return cv2.addWeighted(g,o,f,1-o,0)
+e=lambda x:max(0,min(1,x))**2*(3-2*max(0,min(1,x)))
+for i in range(8*F):
+    t=i/F;f=np.full((H,W,3),(250,248,246),np.uint8)
+    if t<2: f=word(f,'Orders',e((2-t)/.25) if t>1.75 else 1)
+    elif t<6:
+        p=e((t-3.9)/.5) ; w=int(120+260*e((t-2)/.4)+240*p);h=int(24+330*p);a=16*e((t-4.2)/.5);c=np.float32([[-w/2,-h/2],[w/2,-h/2],[w/2,h/2],[-w/2,h/2]]);k=math.tan(math.radians(a));c[:,1]*=1+k*c[:,0]/max(1,w);o=e((6-t)/.3)
+        g=f.copy();cv2.fillConvexPoly(g,(c+[W/2,H/2]).astype(np.int32),(230,120,40),cv2.LINE_AA);f=cv2.addWeighted(g,o,f,1-o,0)
+    else: f=word(f,'Delivered',e((t-6)/.3))
+    v.stdin.write(f.tobytes())
+v.stdin.close();v.wait()

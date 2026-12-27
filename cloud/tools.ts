@@ -23,7 +23,7 @@ export function cloudTools(base: string): Tool[] {
   return t;
 }
 export const cloudInstructions = here(INSTRUCTIONS).replace('(url for a link, path for a file)', '(a link) or get_upload_link (a file)')
-  + '\n\nFinished films come back as web links. Always give the user the link to the final film. Links work for seven days; for new ones call ' + (GUESTS ? 'get_upload_link, which opens their films page.' : 'export_project, or they can open their Sipic page.');
+  + '\n\nFinished films come back as web links. Always give the user both links to the final film: the one to watch and the ?download one. Links work for seven days; for new ones call ' + (GUESTS ? 'get_upload_link, which opens their films page.' : 'export_project, or they can open their Sipic page.');
 
 /** Opens one person's own films page without a password, for a day. */
 export const doorKey = (user: string) => { const e = now() + 86400; return `${user}.${e}.${sign(`door:${user}:${e}`)}`; };
@@ -34,7 +34,7 @@ export const linkOk = (user: string, e: string, sig: string, p: string) => /^\d+
 /** Replaces server paths in anything sent to Claude: finished files become links, everything else becomes a project-relative name. */
 export function publish(base: string, user: string) {
   const w = workspace(user), re = new RegExp(`${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(/[^\\s"'\\\\,;)]*)?`, 'g');
-  const text = (s: string) => s.replace(re, (_m, r = '') => { const rel = r.replace(/^\//, '').replace(/[.:]+$/, ''), [slug, ...q] = rel.split('/'), tail = r.slice(rel.length + 1); if (/^renders\/(final|previews)\/[^/]+$/.test(q.join('/')) && fs.existsSync(path.join(w, rel))) return link(base, user, slug, q.join('/')) + tail; return (rel || 'your projects') + tail; });
+  const text = (s: string) => s.replace(re, (all, r = '') => { const rel = r.replace(/^\//, '').replace(/[.:]+$/, ''), [slug, ...q] = rel.split('/'), tail = r.slice(rel.length + 1); if (/^renders\/(final|previews)\/[^/]+$/.test(q.join('/')) && fs.existsSync(path.join(w, rel))) { const u = link(base, user, slug, q.join('/')); return (/\.mp4$/.test(rel) && all !== s ? `${u} (download: ${u}?download)` : u) + tail; } return (rel || 'your projects') + tail; });
   const deep = (x: any): any => (typeof x === 'string' ? text(x) : Array.isArray(x) ? x.map(deep) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, deep(v)])) : x);
   return deep;
 }
