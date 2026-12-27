@@ -46,6 +46,8 @@ export function privateIp(ip: string): boolean {
   const [a, b] = ip.split('.').map(Number);
   return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b < 128) || a >= 224;
 }
+/** Name lookups fail now and then on a busy network; a missing site fails every time. */
+async function find(h: string) { for (let i = 0; ; i++) try { return await dns.lookup(h, { all: true }); } catch (e) { if (i > 2) throw e; await new Promise((r) => setTimeout(r, 400 * (i + 1))); } }
 export async function checkUrl(u: string, allowLocal = false): Promise<URL> {
   let url: URL;
   try { url = new URL(/^[a-z]+:\/\//i.test(u) ? u : `https://${u}`); } catch { throw new UserError(`"${u}" is not a web address`); }
@@ -53,7 +55,7 @@ export async function checkUrl(u: string, allowLocal = false): Promise<URL> {
   if (url.username || url.password) throw new UserError('Addresses with embedded credentials are not supported');
   if (!allowLocal || CLOUD) {
     const h = url.hostname.replace(/^\[|\]$/g, '');
-    const ips = net.isIP(h) ? [h] : (await dns.lookup(h, { all: true }).catch(() => { throw new UserError(`Could not find ${h}`); })).map((x) => x.address);
+    const ips = net.isIP(h) ? [h] : (await find(h).catch(() => { throw new UserError(`Could not find ${h}`); })).map((x) => x.address);
     if (ips.some(privateIp)) throw new UserError(CLOUD ? `${h} is not a public website` : `${h} is on your private network. Pass allow_local: true if you want Sipic to open your own local site.`);
   }
   return url;

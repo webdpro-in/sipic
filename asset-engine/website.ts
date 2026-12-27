@@ -4,6 +4,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { ensureBrowser } from '@remotion/renderer';
 import dns from 'node:dns/promises';
+import { CACHE } from '../app/config.ts';
 import { checkUrl, UserError } from '../app/security.ts';
 
 /** The hosted service opens websites in a separate container that holds no account data. It is wiped after every visit. */
@@ -11,7 +12,18 @@ async function remote(name: string) {
   for (let i = 0; ; i++) { try { return await puppeteer.connect({ browserURL: `http://${(await dns.lookup(name)).address}:9222`, protocolTimeout: 90000 }); } catch (e) { if (i > 60) throw e; await new Promise((r) => setTimeout(r, 500)); } }
 }
 
-export async function inspectSite(input: string, dir: string, o: { allowLocal?: boolean; pages?: number; log?: (p: number, s: string) => void } = {}) {
+/** That browser closes after each visit, so visits take turns. A turn left behind by a stopped job runs out. */
+async function turn<T>(f: () => Promise<T>) {
+  const lock = path.join(CACHE, 'browser-turn'), took = () => { try { fs.mkdirSync(lock); return true; } catch { try { if (Date.now() - fs.statSync(lock).mtimeMs > 180e3) fs.rmdirSync(lock); } catch { /* just released */ } return false; } };
+  while (!took()) await new Promise((r) => setTimeout(r, 300)); try { return await f(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
+}
+type Look = { allowLocal?: boolean; pages?: number; log?: (p: number, s: string) => void };
+export async function inspectSite(input: string, dir: string, o: Look = {}): Promise<any> {
+  const go = () => (process.env.SIPIC_BROWSER ? turn(() => visit(input, dir, o)) : visit(input, dir, o));
+  // A dropped connection is worth a second try; an answer from the site is not.
+  try { return await go(); } catch (e: any) { if (!/net::ERR_|closed|detached|Protocol error|timeout/i.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 1500)); return go(); }
+}
+async function visit(input: string, dir: string, o: { allowLocal?: boolean; pages?: number; log?: (p: number, s: string) => void } = {}) {
   const url = await checkUrl(input, o.allowLocal);
   const far = process.env.SIPIC_BROWSER, st: any = far ? undefined : await ensureBrowser();
   const b = far ? await remote(far) : await puppeteer.launch({ executablePath: st.path, headless: 'shell' as any, args: ['--disable-extensions', '--disable-background-networking', '--no-first-run', '--hide-scrollbars'] });
