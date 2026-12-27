@@ -30,11 +30,11 @@ const app = express(); app.disable('x-powered-by'); app.set('trust proxy', Numbe
 const csp = (extra = '') => `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'${extra}; frame-ancestors 'none'; base-uri 'none'`;
 app.use((q, r, next) => {
   r.set({ 'content-security-policy': csp(), 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', ...(SECURE ? { 'strict-transport-security': 'max-age=31536000' } : {}) });
-  if (q.path === '/authorize') r.set({ 'content-security-policy': csp(' https://claude.ai https://claude.com http://localhost:* http://127.0.0.1:*'), 'referrer-policy': 'no-referrer' });
+  if (q.path === '/authorize') r.set({ 'content-security-policy': csp(' https://claude.ai https://claude.com http://localhost:* http://127.0.0.1:*'), 'referrer-policy': 'same-origin' });
   next();
 });
-/** Forms and page actions must come from our own pages. */
-const own = (q: Request, r: Response, next: NextFunction) => { const o = q.headers.origin; if (o ? o !== BASE : q.headers['sec-fetch-site'] && q.headers['sec-fetch-site'] !== 'same-origin') { r.status(403).send(page.message('That request did not come from this site', 'Go back and try again.')); return; } next(); };
+/** Forms and page actions must come from our own pages. A browser may hide the origin as "null"; then its own same-origin mark decides, which a page cannot fake. */
+const own = (q: Request, r: Response, next: NextFunction) => { const o = q.headers.origin, from = q.headers['sec-fetch-site']; if (o === 'null' ? from !== 'same-origin' : o ? o !== BASE : from && from !== 'same-origin') { r.status(403).send(page.message('That request did not come from this site', 'Go back and try again.')); return; } next(); };
 const limiter = (max: number, minutes: number, key?: (q: Request) => string) => rateLimit({ windowMs: minutes * 60e3, limit: max, standardHeaders: true, legacyHeaders: false, keyGenerator: key ?? ((q) => ipKeyGenerator(q.ip ?? '')), handler: (_q, r) => void r.status(429).send(page.message('Too many tries', 'Wait a few minutes, then try again.')) });
 const me = (q: Request) => sessionUser(cookie(q)), safeNext = (s: unknown) => (typeof s === 'string' && /^\/(?![/\\])[^\s\\]*$/.test(s) ? s : '/studio');
 const form = express.urlencoded({ extended: false, limit: '40kb' });
