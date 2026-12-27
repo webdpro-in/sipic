@@ -66,7 +66,42 @@ export function filmNotes(p: Project, f: FilmT): Note[] {
   if (top && animated >= 10 && top[1] / animated > 0.6) n.push({ level: 'advice', where: 'film', message: `${Math.round((100 * top[1]) / animated)}% of entrances are "${top[0]}". Vary the idea, not just the timing, or the film will read as a template.` });
   const T = Object.entries(tr).sort((a, b) => b[1] - a[1])[0];
   if (T && f.scenes.length >= 6 && T[1] / (f.scenes.length - 1) > 0.7) n.push({ level: 'advice', where: 'film', message: `Nearly every scene arrives with "${T[0]}". Use cuts for rhythm and save the transition for changes of subject.` });
+  if (f.scenes.length && f.audio?.voice?.provider !== 'none' && !f.scenes.some((s) => s.voiceover?.text?.trim())) n.push({ level: 'warning', where: 'film', message: 'There is no narrator. Write a voiceover for the scenes and run generate_voiceover. If the user asked for a film without a voice, set audio.voice.provider to "none".' });
   const d = f.scenes.map((s) => s.duration); if (d.length >= 5 && Math.max(...d) - Math.min(...d) < 0.8) n.push({ level: 'advice', where: 'film', message: 'All scenes last about the same time. Contrast in length creates rhythm.' });
   return n;
+}
+/** The finishing touches a reference can have, and how to tell whether a film uses them. */
+export const EFFECTS: Record<string, { how: string; has: (l: any, s: any, f: FilmT) => boolean }> = {
+  'gradient-text': { how: 'text fill:{type:"linear",stops:[...]} or emphasis.fill', has: (l, _s, f) => !!(l.fill && (l.type === 'text' || l.type === 'number')) || !!l.emphasis?.fill || !!(l.type === 'text' && /\*/.test(l.text) && f.theme.emphasis?.fill) },
+  'light-sweep': { how: 'text shine:{at,duration}', has: (l) => !!l.shine },
+  'edge-light': { how: 'edge:{colors,width} on cards, screens and pictures', has: (l) => !!l.edge },
+  'soft-glow': { how: 'glow:{colors,blur,y,opacity} under cards and shapes', has: (l) => !!l.glow },
+  'motion-blur': { how: 'theme.motion.motionBlur: 1, or motionBlur on fast layers', has: (l, _s, f) => !!(l.motionBlur ?? f.theme.motion?.motionBlur) },
+  '3d-tilt': { how: 'rotateX and rotateY keys, or a group with space:true and z on its children', has: (l) => !!(l.space || l.rotateX || l.rotateY || l.keys?.rotateX || l.keys?.rotateY || l.type === 'three') },
+  'pointer': { how: 'a cursor layer with clicks, or cursor on a screen', has: (l) => l.type === 'cursor' || !!l.cursor?.length },
+  'blurred-words': { how: 'text split:"words" with enter:{type:"blur"}', has: (l) => l.type === 'text' && l.enter?.type === 'blur' },
+  'shape-becomes-next': { how: 'path morph, or w, h and radius keys that turn one object into the next inside a scene', has: (l) => !!l.morph?.length || !!(l.keys?.w && l.keys?.h) || !!(l.keys?.w && l.keys?.radius) },
+  'real-interface': { how: 'screen layers with focus moves', has: (l) => l.type === 'screen' },
+};
+const RANK: Record<string, number> = { light: 1, regular: 2, medium: 3, bold: 4, heavy: 5 }, med = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+/** What leads the eye in a measured film: its headlines, air, pace and colour. */
+export function look(m: any) {
+  const head = m.scenes.flatMap((s: any) => s.text.filter((t: any) => t.heightPct >= 4.5 && /[a-z]{3}/i.test(t.text)).slice(0, 4)), s = m.summary;
+  return { height: med(head.map((t: any) => t.heightPct)), weight: med(head.map((t: any) => RANK[t.weight]).filter(Boolean)), empty: s.averageEmptySpace as number, brightness: s.averageBrightness as number, active: s.motion.activeShare as number, events: s.motion.eventsPerSecond as number, scene: s.medianSceneSeconds as number, tempo: (m.audio?.tempoBpm ?? 0) as number };
+}
+export type Match = { name: string; reference: string; film: string; ok: boolean; fix: string };
+export function matchReference(ref: any, mine: any, film: FilmT, effects: string[]): Match[] {
+  const a = look(ref), b = look(mine), out: Match[] = [], names = ['', 'light', 'regular', 'medium', 'bold', 'heavy'], pc = (n: number) => `${Math.round(n * 100)}%`;
+  const add = (name: string, reference: string, f: string, ok: boolean, fix: string) => out.push({ name, reference, film: f, ok, fix: ok ? '' : fix }), ratio = (x: number, y: number) => y / Math.max(1e-3, x);
+  if (a.height && b.height) { const r = ratio(a.height, b.height); add('Headline size', `${a.height.toFixed(1)}% of the height`, `${b.height.toFixed(1)}%`, r > 0.6 && r < 1.6, `Make the leading text about ${Math.round((100 * a.height) / b.height)}% of its present size.`); }
+  if (a.weight && b.weight) add('Headline weight', names[a.weight], names[b.weight], Math.abs(a.weight - b.weight) < 1, `The type is ${b.weight > a.weight ? 'heavier' : 'lighter'} than the reference. Change the display weight with change_typography.`);
+  add('Empty space', pc(a.empty), pc(b.empty), Math.abs(a.empty - b.empty) < 0.14, b.empty < a.empty ? 'The frames are fuller. Remove elements or make them smaller.' : 'The frames are emptier. Let the product fill more of them.');
+  add('Brightness', pc(a.brightness), pc(b.brightness), Math.abs(a.brightness - b.brightness) < 0.18, `Bring the backgrounds closer to the reference (${ref.summary.palette[0]?.hex}) while keeping the brand colours.`);
+  add('Time in motion', pc(a.active), pc(b.active), b.active > a.active - 0.16, 'Pictures stand still for longer than in the reference. Overlap the moves and keep a slow drift during holds.');
+  add('Moves a second', a.events.toFixed(2), b.events.toFixed(2), ratio(a.events, b.events) > 0.6, 'Fewer things happen than in the reference. Shorten the holds and add beats.');
+  add('Scene length', `${a.scene.toFixed(1)}s`, `${b.scene.toFixed(1)}s`, ratio(a.scene, b.scene) < 1.9 && ratio(a.scene, b.scene) > 0.45, 'Cut at the pace of the reference.');
+  if (a.tempo && film.audio?.music?.source !== 'none') { const t = film.audio?.music?.bpm ?? 100, r = t / a.tempo; add('Music tempo', `${Math.round(a.tempo)} BPM`, `${t} BPM`, [0.5, 1, 2].some((k) => Math.abs(r / k - 1) < 0.1), `Set audio.music.bpm near ${Math.round(a.tempo)}.`); }
+  for (const e of effects) { const x = EFFECTS[e]; if (!x) continue; let n = 0; for (const s of film.scenes) { let hit = false; walk(s.layers, (l) => { hit ||= x.has(l, s, film); }); if (hit) n++; } add(e.replace(/-/g, ' '), 'used', n ? `in ${n} of ${film.scenes.length} scenes` : 'missing', n > 0, `Use it: ${x.how}.`); }
+  return out;
 }
 export const fmt = (n: Note[]) => n.map((x) => `- ${x.level.toUpperCase()} ${x.where}: ${x.message}`).join('\n');

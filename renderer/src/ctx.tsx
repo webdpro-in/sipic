@@ -26,6 +26,19 @@ export function fill(f: any, theme: any, fb = 'transparent'): string {
   const stops = f.stops.map(([c, p]: any) => `${color(c, theme)} ${p <= 1 ? p * 100 : p}%`).join(', ');
   return f.type === 'radial' ? `radial-gradient(circle at ${f.at ?? '50% 50%'}, ${stops})` : `linear-gradient(${f.angle ?? 180}deg, ${stops})`;
 }
+const at01 = (p: number) => (p <= 1 ? p : p / 100);
+/** Colour of a gradient at u (0..1). */
+export function sample(f: any, theme: any, u: number): string {
+  if (typeof f === 'string') return color(f, theme);
+  const s = f.stops; let i = 0; while (i + 1 < s.length - 1 && u > at01(s[i + 1][1])) i++;
+  const a = at01(s[i][1]), b = at01(s[i + 1][1]); return `color-mix(in srgb, ${color(s[i + 1][0], theme)} ${(clamp((u - a) / Math.max(1e-4, b - a)) * 100).toFixed(1)}%, ${color(s[i][0], theme)})`;
+}
+/** Paint letters with a gradient and an optional passing light. x is where the light is, 0..1 across the word. */
+export function letterPaint(f: any, theme: any, light?: { x: number; c: string }): React.CSSProperties {
+  const g = typeof f === 'string' ? `linear-gradient(${color(f, theme)}, ${color(f, theme)})` : fill({ ...f, angle: f.angle ?? 90 }, theme), x = light ? light.x * 100 : 0;
+  return { backgroundImage: light && x > -40 && x < 140 ? `linear-gradient(100deg, transparent ${x - 32}%, ${light.c} ${x}%, transparent ${x + 32}%), ${g}` : g, WebkitBackgroundClip: 'text', backgroundClip: 'text', WebkitTextFillColor: 'transparent', padding: '0.12em 0.03em', margin: '-0.12em -0.03em', WebkitBoxDecorationBreak: 'clone' };
+}
+export function shineAt(l: any, t: number, theme: any) { const s = l.shine; return s ? { p: (t - (s.at ?? (l.at ?? 0) + 0.5)) / (s.duration ?? 1.1), c: s.color ? color(s.color, theme) : `color-mix(in srgb, ${color('accent', theme)} 45%, white)` } : null; }
 export const fontCss = (name?: string) => (!name ? undefined : FONTS[name] ? `"${FONTS[name].css}"` : `"${name}"`);
 export function role(theme: any, r = 'body') {
   const t = theme.type;

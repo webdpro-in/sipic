@@ -38,3 +38,16 @@ test('the three Vercel settings files describe the same site', () => {
   const read = (d: string) => { const { buildCommand, outputDirectory, ...same } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', d, 'vercel.json'), 'utf8')); return { same, site: /SIPIC_URL=\S+/.exec(buildCommand)![0] }; };
   for (const d of ['app', 'cloud']) assert.deepEqual(read(d), read('.'));
 });
+
+test('every address of the full service is passed on by the public site, and its own pages are not', () => {
+  const r = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', 'vercel.json'), 'utf8')).routes.find((x: any) => /^https:/.test(x.dest ?? '')), on = new RegExp(r.src);
+  for (const p of ['/connect', '/signin', '/signup', '/signout', '/reset', '/studio', '/studio/a-film', '/authorize', '/authorize/approve', '/token', '/register', '/revoke', '/mcp', '/api/p/a/upload', '/v/u/1/s/p/renders/final/a.mp4', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server', '/sipic-plugin.zip']) assert.match(p, on);
+  for (const p of ['/', '/privacy', '/terms', '/voices/a.mp3', '/connected', '/video.mp4']) assert.doesNotMatch(p, on);
+});
+test('a film is compared with its reference on what is measured and on its finishing touches', () => {
+  const m = (h: number, w: string, o: any = {}) => ({ scenes: [{ text: [{ text: 'Headline', heightPct: h, weight: w }] }], audio: { tempoBpm: 118 }, summary: { averageEmptySpace: 0.86, averageBrightness: 0.92, medianSceneSeconds: 2.4, palette: [{ hex: '#ffffff' }], motion: { activeShare: 0.5, eventsPerSecond: 0.7 }, ...o } });
+  const f = film([S('a', [{ id: 't', type: 'text', text: 'Light words', fill: { type: 'linear', stops: [['ink', 0], ['accent', 1]] } }, { id: 'c', type: 'shape', kind: 'rect', w: 200, h: 100, fill: 'surface', edge: { colors: ['accent'] } }])], { audio: { music: { bpm: 118 } } }), off = (x: any) => x.filter((q: any) => !q.ok).map((q: any) => q.name);
+  assert.deepEqual(off(dir.matchReference(m(9, 'medium'), m(10, 'medium'), f, ['gradient-text', 'edge-light'])), []);
+  assert.deepEqual(off(dir.matchReference(m(9, 'regular'), m(20, 'heavy', { averageEmptySpace: 0.4 }), f, ['soft-glow', 'gradient-text'])), ['Headline size', 'Headline weight', 'Empty space', 'soft glow']);
+});
+test('a film without a narrator is pointed out unless that was the wish', () => { const p = { assets: [] } as any, l = [{ id: 't', type: 'text', text: 'x' }], says = (f: any) => dir.filmNotes(p, f).some((n) => /no narrator/.test(n.message)); assert.ok(says(film([S('a', l)]))); assert.ok(!says(film([S('a', l, { voiceover: { text: 'Hello' } })]))); assert.ok(!says(film([S('a', l)], { audio: { voice: { provider: 'none' } } }))); });

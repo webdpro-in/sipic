@@ -1,10 +1,10 @@
-import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import React, { useId, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { AbsoluteFill, Html5Audio, cancelRender, continueRender, delayRender, useCurrentFrame, useVideoConfig } from 'remotion';
 import type { Asset, FilmProps } from "./ctx.tsx";
 import { Ctx, FX0, animState, clamp, color, fill, fontCss, fxStyle, hash, key, mix, role, useFilm } from './ctx.tsx';
 import { NumberLayer, TextLayer } from './Text.tsx';
-import { ChartLayer, IconLayer, PathLayer, ShapeLayer, SvgLayer, useBox } from './Vector.tsx';
-import { ImageLayer, ScreenLayer, VideoLayer } from './Media.tsx';
+import { ChartLayer, CursorLayer, IconLayer, PathLayer, ShapeLayer, SvgLayer, useBox } from './Vector.tsx';
+import { ImageLayer, ScreenLayer, VideoLayer, screenRadius } from './Media.tsx';
 import { ShaderLayer, ThreeLayer } from './Gl.tsx';
 import { getLength, getPointAtLength, getTangentAtLength } from '@remotion/paths';
 import { ease } from '../../app/easing.ts';
@@ -20,7 +20,27 @@ function along(f: any, t: number) {
 }
 const SELF_ENTER = new Set(['text', 'number', 'chart']); // these animate their own parts
 
-export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string }> = React.memo(({ l, t, end, tag }) => {
+const BOXED = new Set(['shape', 'image', 'screen', 'video']);
+/** Coloured light under a layer and a gradient rim around it. */
+const Lit: React.FC<{ l: any; t: number; children: React.ReactNode }> = ({ l, t, children }) => {
+  const { film: { theme }, unit } = useFilm(), g = l.glow, e = l.edge, boxed = BOXED.has(l.type) && l.kind !== 'line' && l.kind !== 'polygon';
+  const cs = (c: string[]) => (c.length > 1 ? c : [c[0], c[0]]).map((x) => color(x, theme)).join(', ');
+  if (!boxed) return g ? <div style={{ width: '100%', height: '100%', filter: `drop-shadow(0 ${g.y ?? 24 * unit}px ${(g.blur ?? 48 * unit) / 2}px color-mix(in srgb, ${color(g.colors[0], theme)} ${(g.opacity ?? 0.5) * 100}%, transparent))` }}>{children}</div> : <>{children}</>;
+  const r = l.kind === 'ellipse' || l.kind === 'ring' ? '50%' : l.type === 'screen' ? screenRadius(l, theme, unit) : key(l.keys?.radius, t, l.radius ?? 0), sp = g?.spread ?? 0;
+  return <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+    {g ? <div style={{ position: 'absolute', inset: -sp, borderRadius: r, background: `linear-gradient(90deg, ${cs(g.colors)})`, filter: `blur(${g.blur ?? 48 * unit}px)`, transform: `translateY(${g.y ?? 30 * unit}px)`, opacity: g.opacity ?? 0.45 }} /> : null}
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>{children}</div>
+    {e ? <div style={{ position: 'absolute', inset: 0, borderRadius: r, padding: e.width ?? 3 * unit, background: `linear-gradient(${e.angle ?? 120}deg, ${cs(e.colors)})`, mask: 'linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)', pointerEvents: 'none' }} /> : null}
+  </div>;
+};
+/** What a camera shutter would smear at this moment, as blur along x and y in the layer's own axes. */
+function smear(l: any, t: number, w: number, h: number, at: (t: number) => number[], k: number): [number, number] {
+  const H = 1 / 120, a = at(t - H), b = at(t + H), d = b.map((v, i) => v - a[i]), rz = (-b[2] * Math.PI) / 180, c = Math.cos(rz), s = Math.sin(rz), rad = Math.PI / 180;
+  const x = Math.abs(d[0] * c - d[1] * s) + Math.abs(d[2]) * rad * h * 0.3 + Math.abs(d[4]) * rad * w * 0.3 + Math.abs(d[5]) * w * 0.25, y = Math.abs(d[0] * s + d[1] * c) + Math.abs(d[2]) * rad * w * 0.3 + Math.abs(d[3]) * rad * h * 0.3 + Math.abs(d[5]) * h * 0.25;
+  return [Math.min(80, x * 0.29 * k), Math.min(80, y * 0.29 * k)];
+}
+export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string; room?: boolean }> = React.memo(({ l, t, end, tag, room }) => {
+  const mid = useId().replace(/:/g, '');
   const { film: { theme, format }, unit } = useFilm();
   const until = l.until;
   const box = useBox(l, t, l.type === 'screen' ? 1000 : 400, l.type === 'group' ? format.height : 300);
@@ -31,15 +51,17 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string 
   const fo = l.follow ? along(l.follow, t) : { x: 0, y: 0, r: 0 };
   const rx = key(k.rotateX, t, l.rotateX ?? 0), ry = key(k.rotateY, t, l.rotateY ?? 0), rz = fo.r + key(k.rotate, t, l.rotate ?? 0), s = key(k.scale, t, l.scale ?? 1);
   const sx = s * key(k.scaleX, t, 1), sy = s * key(k.scaleY, t, 1), dx = fo.x + key(k.x, t, 0), dy = fo.y + key(k.y, t, 0), blur = (l.blur ?? 0) * (k.blur ? 0 : 1) + key(k.blur, t, 0);
-  const op = (l.opacity ?? 1) * key(k.opacity, t, 1);
+  const op = (l.opacity ?? 1) * key(k.opacity, t, 1), dz = key(k.z, t, l.z ?? 0), space = l.type === 'group' && l.space, mb = space ? 0 : l.motionBlur ?? theme.motion?.motionBlur ?? 0;
   if (op <= 0.0005) return null;
   const tf = [`translate(${-a[0]}%, ${-a[1]}%)`];
   if (dx || dy) tf.push(`translate3d(${dx}px, ${dy}px, 0)`);
-  if (rx || ry) tf.push(`perspective(${l.perspective ?? 1800 * unit}px) rotateX(${rx}deg) rotateY(${ry}deg)`);
+  if (!room && (rx || ry || dz || space)) tf.push(`perspective(${l.perspective ?? 1800 * unit}px)`);
+  if (dz) tf.push(`translateZ(${dz}px)`);
+  if (rx || ry) tf.push(`rotateX(${rx}deg) rotateY(${ry}deg)`);
   if (rz) tf.push(`rotate(${rz}deg)`);
   if (sx !== 1 || sy !== 1) tf.push(`scale(${sx}, ${sy})`);
   const c = l.clip, clip = c ? (c.shape === 'circle' ? 'circle(50%)' : c.shape === 'path' ? `path("${c.d}")` : `inset(0 round ${c.radius ?? 0}px)`) : undefined;
-  const sized = !['text', 'number', 'icon', 'shape', 'path', 'screen'].includes(l.type);
+  const sized = !['text', 'number', 'icon', 'shape', 'path', 'screen', 'cursor'].includes(l.type);
   const full = l.type === 'group' || l.type === 'shader' || l.type === 'three' || l.type === 'image' || l.type === 'video';
   const W = l.w ?? (full ? '100%' : undefined), H = l.h ?? (full ? '100%' : undefined);
   const autoImg = l.type === 'image' && l.w !== undefined && l.h === undefined;
@@ -55,18 +77,22 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string 
     case 'image': body = <ImageLayer l={l} t={t} end={exitEnd} />; break;
     case 'screen': body = <ScreenLayer l={l} t={t} boxW={box.w} boxH={l.h === undefined ? undefined : box.h} />; break;
     case 'video': body = <VideoLayer l={l} t={t} />; break;
+    case 'cursor': body = <CursorLayer l={l} t={t} />; break;
     case 'chart': body = <ChartLayer l={l} t={t} />; break;
     case 'shader': body = <ShaderLayer l={l} t={t} w={lw} h={lh} />; break;
     case 'three': body = <ThreeLayer l={l} t={t} w={lw} h={lh} />; break;
-    case 'group': body = l.children.map((ch: any) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} />); break;
+    case 'group': body = l.children.map((ch: any) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} room={!!l.space} />); break;
     case 'cloner': body = <ClonerLayer l={l} t={t} end={end} tag={tag} />; break;
   }
-  const inner = fxStyle(f);
+  if (l.glow || l.edge) body = <Lit l={l} t={t}>{body}</Lit>;
+  const [mx, my] = mb ? smear(l, t, lw, lh, (q) => { const e = own ? FX0 : animState(l, q, theme, unit, 0, exitEnd), g = l.follow ? along(l.follow, q) : { x: 0, y: 0, r: 0 }; return [g.x + key(k.x, q, 0) + e.x, g.y + key(k.y, q, 0) + e.y, g.r + key(k.rotate, q, l.rotate ?? 0), key(k.rotateX, q, l.rotateX ?? 0) + e.rotateX, key(k.rotateY, q, l.rotateY ?? 0), key(k.scale, q, l.scale ?? 1) * e.scale]; }, mb) : [0, 0], blurred = mx + my > 0.8;
+  const inner = space ? { transformStyle: 'preserve-3d' as const } : fxStyle(f);
   const isText = l.type === 'text' || l.type === 'number';
   const masked = f.unitShift ? { clipPath: 'inset(0)' } : null;
   return <div data-layer={l.id} data-kind={l.type} {...(isText ? { 'data-q': `${tag ?? ''}/${l.id}`, 'data-flags': `${l.allowOverlap ? 'o' : ''}${l.decorative || l.marquee ? 'd' : ''}` } : {})}
-    style={{ position: 'absolute', left: css(l.x ?? 0), top: css(l.y ?? 0), width: k.w ? box.w : sized || isText ? css(W) : undefined, height: k.h ? box.h : sized ? (autoImg ? undefined : css(H)) : undefined, opacity: op, transform: tf.join(' '), filter: blur > 0.05 ? `blur(${blur}px)` : undefined, mixBlendMode: l.blend as any, clipPath: clip }}>
+    style={{ position: 'absolute', left: css(l.x ?? 0), top: css(l.y ?? 0), width: k.w ? box.w : sized || isText ? css(W) : undefined, height: k.h ? box.h : sized ? (autoImg ? undefined : css(H)) : undefined, opacity: op, transform: tf.join(' '), filter: [blurred ? `url(#${mid})` : '', blur > 0.05 ? `blur(${blur}px)` : ''].join(' ').trim() || undefined, transformStyle: space ? 'preserve-3d' : undefined, mixBlendMode: l.blend as any, clipPath: clip }}>
     <div style={{ width: '100%', height: '100%', ...inner, ...masked }}>{masked ? <div style={{ width: '100%', height: '100%', transform: `translateY(${clamp(f.unitShift, -1, 1) * 100}%)` }}>{body}</div> : body}</div>
+    {blurred ? <svg width={0} height={0} style={{ position: 'absolute' }}><filter id={mid} x="-60%" y="-60%" width="220%" height="220%" colorInterpolationFilters="sRGB"><feGaussianBlur stdDeviation={`${mx.toFixed(2)} ${my.toFixed(2)}`} /></filter></svg> : null}
   </div>;
 });
 const ClonerLayer: React.FC<{ l: any; t: number; end: number; tag?: string }> = ({ l, t, end, tag }) => {
@@ -116,6 +142,7 @@ const Stage: React.FC<{ i: number; t: number }> = ({ i, t }) => {
     case 'iris': { const [ox, oy] = tr.origin ?? [0.5, 0.5], R = Math.hypot(Math.max(ox, 1 - ox) * format.width, Math.max(oy, 1 - oy) * format.height); return <>{L('a', old)}{L('b', cur, { clipPath: `circle(${pc * R}px at ${ox * 100}% ${oy * 100}%)` })}</>; }
     case 'zoom': { const o = `${(tr.origin?.[0] ?? 0.5) * 100}% ${(tr.origin?.[1] ?? 0.5) * 100}%`; return <>{L('b', cur, { transform: `scale(${mix(0.82, 1, p)})`, transformOrigin: o })}{L('a', old, { transform: `scale(${mix(1, 2.6, p)})`, transformOrigin: o, opacity: 1 - clamp((pc - 0.25) / 0.5) })}</>; }
     case 'whip': { const sp = Math.sin(Math.PI * pc) * 70, id = `whip${i}`; return <><svg width={0} height={0} style={{ position: 'absolute' }}><filter id={id} x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation={ax === 'X' ? `${sp} 0` : `0 ${sp}`} /></filter></svg><AbsoluteFill style={{ filter: sp > 0.5 ? `url(#${id})` : undefined }}>{L('a', old, mv(-p * 100 * sg))}{L('b', cur, mv(q * 100 * sg))}</AbsoluteFill></>; }
+    case 'blur': { const u = 40 * (format.width / 1920), a = clamp(raw * 2), b = clamp(raw * 2 - 0.7); return <><AbsoluteFill style={{ background: fill(s.background ?? 'background', theme) }} />{L('b', cur, { filter: b < 1 ? `blur(${(1 - b) * u}px)` : undefined, transform: `scale(${mix(1.06, 1, ease('expo-out')(raw))})` })}{a < 1 ? L('a', old, { opacity: 1 - a * a, filter: `blur(${a * u}px)`, transform: `scale(${mix(1, 1.12, a)})` }) : null}</>; }
     case 'split': { const c = clamp(q) * 50; return <>{L('a', old)}{L('b', cur, { clipPath: ax === 'X' ? `inset(0 ${c}%)` : `inset(${c}% 0)` })}</>; }
     case 'bars': { const n = 6, b = Array.from({ length: n }, (_, k) => { const x = clamp((raw - (k / n) * 0.3) / 0.7), a = ease('expo-in-out')(clamp(x * 2)), z = ease('expo-in-out')(clamp(x * 2 - 1)); return <div key={k} style={{ position: 'absolute', left: 0, right: 0, top: `${(k / n) * 100}%`, height: `${100 / n + 0.2}%`, background: color(tr.color ?? 'accent', theme), transformOrigin: z > 0 ? (sg > 0 ? '0 0' : '100% 0') : sg > 0 ? '100% 0' : '0 0', transform: `scaleX(${z > 0 ? 1 - z : a})` }} />; }); return <>{raw < 0.58 ? L('a', old) : L('b', cur)}{b}</>; }
   }

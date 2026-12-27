@@ -1,6 +1,7 @@
 import React, { useId } from 'react';
 import { Img, OffthreadVideo, useVideoConfig, Freeze } from 'remotion';
 import { clamp, color, fontCss, mix, role, useFilm } from './ctx.tsx';
+import { Pointer } from './Vector.tsx';
 import { ease } from '../../app/easing.ts';
 
 const Missing: React.FC<{ id: string }> = ({ id }) => { throw new Error(`Missing asset "${id}"`); };
@@ -29,13 +30,14 @@ export const VideoLayer: React.FC<{ l: any; t: number }> = ({ l, t }) => {
   return <div style={{ width: '100%', height: '100%', overflow: 'hidden', borderRadius: l.radius ?? 0 }}><Freeze frame={f}><OffthreadVideo muted src={a.url} style={{ width: '100%', height: '100%', objectFit: l.fit ?? 'cover', display: 'block' }} /></Freeze></div>;
 };
 
+export const screenRadius = (l: any, theme: any, unit: number) => l.radius ?? (l.frame === 'phone' ? 54 * unit : l.frame === 'none' ? theme.radius ?? 0 : 16 * unit);
 /** Real product screenshots, with a camera, highlights and a cursor that live inside the picture. */
 export const ScreenLayer: React.FC<{ l: any; t: number; boxW: number; boxH?: number }> = ({ l, t, boxW, boxH }) => {
   const { assets, film: { theme }, unit } = useFilm();
   const a = assets[l.asset];
   if (!a) return <Missing id={l.asset} />;
   const frame = l.frame ?? 'window', bar = frame === 'browser' ? 46 * unit : frame === 'window' ? 34 * unit : 0, bez = frame === 'phone' ? 12 * unit : frame === 'tablet' ? 18 * unit : 0;
-  const radius = l.radius ?? (frame === 'phone' ? 54 * unit : frame === 'none' ? theme.radius ?? 0 : 16 * unit);
+  const radius = screenRadius(l, theme, unit);
   const vw = boxW - bez * 2, imgH = (vw * (a.h ?? 9)) / (a.w ?? 16), vh = boxH ? boxH - bar - bez * 2 : imgH;
   // focus camera
   let c = { x: 0.5, y: vh / 2 / imgH, s: 1 };
@@ -75,7 +77,7 @@ export const ScreenLayer: React.FC<{ l: any; t: number; boxW: number; boxH?: num
           return <div key={i} style={{ position: 'absolute', ...R, overflow: 'hidden', borderRadius: rr, opacity: clamp(h.p * 3), transform: `scale(${s})`, boxShadow: h.style === 'lift' ? `0 ${20 * unit * h.p}px ${60 * unit * h.p}px rgba(0,0,0,.45)` : undefined }}>{pic({ left: -R.left, top: -R.top })}</div>;
         })}
         {cur ? <><div style={{ position: 'absolute', left: (cur.cx ?? 0) * iw, top: (cur.cy ?? 0) * ih, width: 90 * unit, height: 90 * unit, margin: -45 * unit, borderRadius: 999, border: `${3 * unit}px solid ${color('accent', theme)}`, transform: `scale(${mix(0.2, 1, cur.press)})`, opacity: cur.press < 1 ? 1 - cur.press : 0 }} />
-          <svg viewBox="0 0 24 24" width={44 * unit} height={44 * unit} style={{ position: 'absolute', left: cur.x * iw - 8 * unit, top: cur.y * ih - 5 * unit, opacity: cur.o, transform: `scale(${cur.press < 0.3 ? 0.88 : 1})`, filter: 'drop-shadow(0 3px 6px rgba(0,0,0,.35))' }}><path d="M5 2.5 19.5 14l-6.6.7L9.3 21z" fill="#111" stroke="#fff" strokeWidth={1.6} strokeLinejoin="round" /></svg></> : null}
+          <div style={{ position: 'absolute', left: cur.x * iw, top: cur.y * ih, opacity: cur.o, transform: `scale(${cur.press < 0.3 ? 0.88 : 1})` }}><Pointer kind={l.cursorStyle} size={(l.cursorStyle === 'hand' ? 58 : 44) * unit} c={l.cursorStyle === 'hand' ? color('ink', theme) : '#111'} /></div></> : null}
       </div>
     </div>
   </div>;

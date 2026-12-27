@@ -32,3 +32,19 @@ test('a damaged file fails verification', async () => {
   fs.writeFileSync(bad, fs.readFileSync(src).subarray(0, 9000)); const w = await qa.verifyFile(bad, { width: 960, height: 540, fps: 30, frames: 180, audio: true, quality: 'preview' }).catch(() => ({ ok: false })); assert.ok(!w.ok);
 });
 test('one text style can be changed alone', async () => { const { z } = await import('zod'), t = tools.find((x) => x.name === 'change_typography')!; const a: any = z.object(t.input).parse({ project: 'mini', type: { display: { font: 'Fraunces', weight: 500 } } }); await t.run(a); const th: any = st.load('mini').cuts.main.film.theme.type; assert.equal(th.display.font, 'Fraunces'); assert.equal(th.body.font, 'Geist'); });
+
+test('lit cards, gradient letters, one 3D room, pointers and motion blur are drawn', async () => {
+  const sharp = (await import('sharp')).default, g = { type: 'linear', angle: 90, stops: [['#ff0000', 0], ['#0000ff', 1]] }, card = (id: string, x: number, o: any) => ({ id, type: 'shape', kind: 'rect', x, y: 300, w: 160, h: 160, anchor: 'c', radius: 20, fill: 'surface', ...o });
+  await call('create_motion_graphics', { scenes: [
+    S('words', [T('g', 'MMMMMM', 480, 270, 160, { anchor: 'c', fill: g })]), S('glow', [card('a', 480, { glow: { colors: ['#ff0000'], blur: 30, y: 60, opacity: 1 }, edge: { colors: ['#0000ff'], width: 8 } })]),
+    S('room', [{ id: 'r', type: 'group', space: true, x: 0, y: 0, children: [card('near', 300, { z: 500, fill: '#ff0000' }), card('far', 700, { z: -900, fill: '#0000ff' })] }]),
+    S('fast', [card('m', 200, { fill: '#ff0000', motionBlur: 1, keys: { x: [[0, 0], [2, 9000, 'linear']] } })]), S('still', [card('m', 480, { fill: '#ff0000', motionBlur: 1 }), { id: 'h', type: 'cursor', x: 480, y: 300, clicks: [{ at: 1 }] }], { transition: { type: 'blur' } }),
+  ] });
+  const s = await pl.session(st.load('mini'), undefined, () => {}), at = [30, 90, 150, 182, 270], r = await pl.stills(s, at, (f) => st.at('mini', 'renders', 'previews', 'fx', `${f}.png`.replace('.png', '.jpg')), { width: 960 }); await s.close();
+  const px = async (i: number) => { const { data, info } = await sharp(r[i].file).removeAlpha().raw().toBuffer({ resolveWithObject: true }), k = info.width / 960; return (x: number, y: number) => { const o = (Math.round(y * k) * info.width + Math.round(x * k)) * info.channels; return [data[o], data[o + 1], data[o + 2]]; }; };
+  const count = (p: any, f: (c: number[]) => boolean, x0 = 0, x1 = 960) => { let n = 0; for (let y = 4; y < 540; y += 4) for (let x = x0; x < x1; x += 4) if (f(p(x, y))) n++; return n; }, red = (c: number[]) => c[0] > 150 && c[1] < 90 && c[2] < 90, blue = (c: number[]) => c[2] > 150 && c[0] < 90 && c[1] < 90;
+  const w = await px(0); assert.ok(count(w, red, 0, 400) > 5 && count(w, blue, 0, 400) === 0, 'letters start red'); assert.ok(count(w, blue, 560) > 5 && count(w, red, 560) === 0, 'letters end blue');
+  const l = await px(1), under = l(480, 420), rim = l(403, 300); assert.ok(under[0] - under[1] > 40, `light under the card: ${under}`); assert.ok(rim[2] - rim[0] > 60, `rim: ${rim}`);
+  const o = await px(2); assert.ok(count(o, red) > 2.5 * count(o, blue) && count(o, blue) > 0, 'near is larger than far');
+  const f = await px(3), c = await px(4), soft = (p: any, y: number) => { let n = 0; for (let x = 0; x < 960; x += 2) { const q = p(x, y); if (q[0] - q[1] > 15 && q[0] - q[1] < 200) n++; } return n; }; assert.ok(soft(f, 300) > soft(c, 240) + 6, `smear ${soft(f, 300)} against ${soft(c, 240)}`); assert.ok(count(c, (q) => q[0] > 235 && q[1] > 235 && q[2] > 235, 470, 510) > 0, 'the hand is on the card');
+});

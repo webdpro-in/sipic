@@ -1,0 +1,5 @@
+# For a computer without its own public address: a tunnel (ngrok) brings visitors to 127.0.0.1:8787. See cloud/home.sh
+services:
+  app:
+    ports: ["127.0.0.1:8787:8080"]
+    environment: { SIPIC_PROXIES: "2" }

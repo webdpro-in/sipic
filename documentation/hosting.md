@@ -13,7 +13,20 @@ The hosted version is the same studio with accounts, web pages and an address Cl
 
 ## Put the public pages on Vercel
 
-`vercel.json` builds only the home, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and leave Root Directory empty, which means the main folder. Choosing `app` or `cloud` gives the same site, because each has its own copy of the settings; change all three `vercel.json` files together. Accounts, the Claude connection and film making need the full server below; until then their addresses say accounts are not open yet. The site address is set in those files.
+`vercel.json` builds only the home, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and leave Root Directory empty, which means the main folder. Choosing `app` or `cloud` gives the same site, because each has its own copy of the settings; change all three `vercel.json` files together. Accounts, the Claude connection and film making need the full service below. The site passes those addresses on to it, so people only ever see one address: `dest` in the three `vercel.json` files says where the service is.
+
+## Run the full service on your own computer
+
+This needs Docker (on a Mac, `colima` and `docker compose`) and a free ngrok account. It works while the computer is awake and online.
+
+```sh
+cloud/home.sh start sipic.example.com   # the public address
+cloud/home.sh invite                    # a code for one new account
+cloud/home.sh status
+cloud/home.sh stop
+```
+
+The service runs in closed containers and listens on this computer only; ngrok brings visitors to it. Put the ngrok address in `dest` once, it stays the same. The free ngrok plan has a monthly data limit, so move to a server when more people use it.
 
 ## Put it on a server
 

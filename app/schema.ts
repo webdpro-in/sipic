@@ -12,7 +12,7 @@ const Ease = z.union([z.enum(EASE_NAMES as [string, ...string[]]), z.array(z.num
 const Key = z.union([
   z.tuple([Time, z.number()]), z.tuple([Time, z.number(), Ease]),
 ]);
-const Keys = z.partialRecord(z.enum(['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotate', 'rotateX', 'rotateY', 'opacity', 'blur', 'w', 'h', 'trimStart', 'trimEnd', 'radius', 'progress']), z.array(Key).min(1));
+const Keys = z.partialRecord(z.enum(['x', 'y', 'scale', 'scaleX', 'scaleY', 'rotate', 'rotateX', 'rotateY', 'opacity', 'blur', 'z', 'w', 'h', 'trimStart', 'trimEnd', 'radius', 'progress']), z.array(Key).min(1));
 export const Fill = z.union([Color, z.strictObject({
   type: z.enum(['linear', 'radial']), angle: z.number().optional(), at: z.string().optional(),
   stops: z.array(z.tuple([Color, z.number()])).min(2).max(8),
@@ -36,6 +36,10 @@ const base = {
   follow: z.strictObject({ d: z.string().max(4000), at: Time.optional(), duration: z.number().min(0.05).max(120).optional(), ease: Ease.optional(), from: z.number().min(0).max(1).optional(), to: z.number().min(0).max(1).optional(), orient: z.boolean().optional() }).optional().describe('travel along an SVG path; path coordinates are added to x,y'),
   scale: z.number().optional(), blur: z.number().min(0).max(200).optional(), perspective: z.number().optional(),
   depth: z.number().min(0).max(4).optional().describe('camera response: 0 pinned to frame, 1 normal, >1 foreground'),
+  z: z.number().optional().describe('towards the camera, px; inside a group with space:true layers share one 3D room'),
+  glow: z.strictObject({ colors: z.array(Color).min(1).max(3), blur: z.number().min(0).max(300).optional(), y: z.number().optional(), spread: z.number().optional(), opacity: z.number().min(0).max(1).optional() }).optional().describe('soft coloured light beneath the layer'),
+  edge: z.strictObject({ colors: z.array(Color).min(1).max(4), width: z.number().min(0.5).max(40).optional(), angle: z.number().optional() }).optional().describe('gradient rim on shape, image, screen and video'),
+  motionBlur: z.number().min(0).max(3).optional().describe('1 = natural camera shutter; follows the real speed of the layer'),
   blend: z.enum(['normal', 'multiply', 'screen', 'overlay', 'difference', 'soft-light', 'lighten', 'darken']).optional(),
   clip: z.strictObject({ shape: z.enum(['rect', 'circle', 'path']), radius: z.number().optional(), d: z.string().max(8000).optional() }).optional(),
   allowOverlap: z.boolean().optional().describe('QA: this text intentionally overlaps other text'),
@@ -46,8 +50,9 @@ const textStyle = {
   size: z.number().min(6).max(1600).optional(), weight: z.number().min(100).max(900).optional(), color: Color.optional(),
   font: z.string().optional(), tracking: z.number().min(-0.2).max(2).optional().describe('em'), leading: z.number().min(0.6).max(3).optional(),
   align: z.enum(['left', 'center', 'right']).optional(), italic: z.boolean().optional(), case: z.enum(['none', 'upper', 'lower']).optional(),
+  fill: Fill.optional().describe('gradient letters; replaces color'), shine: z.strictObject({ at: Time.optional(), duration: z.number().min(0.1).max(10).optional(), color: Color.optional() }).optional().describe('a band of light that passes through the letters once'),
 };
-const Emphasis = z.strictObject({ color: Color.optional(), font: z.string().optional(), italic: z.boolean().optional(), weight: z.number().optional(), mark: z.enum(['none', 'underline', 'highlight', 'strike', 'box']).optional(), markColor: Color.optional(), markAt: Time.optional() });
+const Emphasis = z.strictObject({ color: Color.optional(), fill: Fill.optional(), font: z.string().optional(), italic: z.boolean().optional(), weight: z.number().optional(), mark: z.enum(['none', 'underline', 'highlight', 'strike', 'box']).optional(), markColor: Color.optional(), markAt: Time.optional() });
 
 const Text = z.strictObject({
   type: z.literal('text'), ...base, ...textStyle, text: z.string().min(1).max(2000).describe('\\n breaks lines; *word* takes the emphasis style'),
@@ -86,8 +91,9 @@ const Screen = z.strictObject({
   frameColor: Color.optional(), radius: z.number().optional(), shadow: z.union([z.boolean(), z.string().max(200)]).optional(),
   focus: z.array(z.strictObject({ at: Time, duration: z.number().optional(), x: z.number(), y: z.number(), scale: z.number(), ease: Ease.optional() })).max(20).optional().describe('camera inside the screenshot; x,y 0..1'),
   highlights: z.array(z.strictObject({ at: Time, until: Time.optional(), rect: z.tuple([z.number(), z.number(), z.number(), z.number()]), style: z.enum(['outline', 'spotlight', 'lift']).optional(), color: Color.optional(), scale: z.number().optional() })).max(20).optional(),
-  cursor: z.array(z.strictObject({ at: Time, x: z.number(), y: z.number(), click: z.boolean().optional() })).max(30).optional(),
+  cursor: z.array(z.strictObject({ at: Time, x: z.number(), y: z.number(), click: z.boolean().optional() })).max(30).optional(), cursorStyle: z.enum(['arrow', 'hand']).optional(),
 });
+const Cursor = z.strictObject({ type: z.literal('cursor'), ...base, kind: z.enum(['arrow', 'hand']).optional(), size: z.number().min(8).max(600).optional(), color: Color.optional(), clicks: z.array(z.strictObject({ at: Time })).max(20).optional() });
 const Video = z.strictObject({ type: z.literal('video'), ...base, asset: id, start: z.number().optional(), rate: z.number().optional(), fit: z.enum(['cover', 'contain']).optional(), radius: z.number().optional() });
 const Chart = z.strictObject({
   type: z.literal('chart'), ...base, kind: z.enum(['line', 'area', 'bar', 'hbar', 'donut']), data: z.array(z.strictObject({ label: z.string(), value: z.number(), color: Color.optional() })).min(1).max(120),
@@ -110,13 +116,13 @@ const Three = z.strictObject({
   })).min(1).max(60),
 });
 export type AnyLayer = any;
-const Group: z.ZodType<any> = z.strictObject({ type: z.literal('group'), ...base, children: z.array(z.lazy(() => Layer)).min(1).max(80) });
+const Group: z.ZodType<any> = z.strictObject({ type: z.literal('group'), ...base, space: z.boolean().optional().describe('children share one 3D room: use z, rotateX, rotateY on them and turn the group'), children: z.array(z.lazy(() => Layer)).min(1).max(80) });
 const Cloner: z.ZodType<any> = z.strictObject({
   type: z.literal('cloner'), ...base, child: z.lazy(() => Layer), count: z.tuple([z.number().int().min(1).max(80), z.number().int().min(1).max(80)]), gap: z.tuple([z.number(), z.number()]),
   layout: z.enum(['grid', 'radial']).optional(), radiusPx: z.number().optional(), stagger: z.number().optional(), order: z.enum(['row', 'column', 'center', 'diagonal', 'random']).optional(),
   accent: z.strictObject({ indices: z.array(z.number().int()), patch: z.record(z.string(), z.any()) }).optional().describe('override some clones, e.g. {indices:[7],patch:{fill:"accent"}}'),
 });
-export const LAYERS: Record<string, any> = { text: Text, number: NumberL, shape: Shape, path: Path, svg: Svg, icon: Icon, image: Image, screen: Screen, video: Video, chart: Chart, shader: Shader, three: Three, group: Group, cloner: Cloner };
+export const LAYERS: Record<string, any> = { text: Text, number: NumberL, shape: Shape, path: Path, svg: Svg, icon: Icon, image: Image, screen: Screen, video: Video, cursor: Cursor, chart: Chart, shader: Shader, three: Three, group: Group, cloner: Cloner };
 export const Layer: z.ZodType<any> = z.any().superRefine((v, ctx) => {
   const s = v && typeof v === 'object' ? LAYERS[v.type] : undefined;
   if (!s) { ctx.addIssue({ code: 'custom', message: `unknown layer type "${v?.type}". Use one of: ${Object.keys(LAYERS).join(', ')}` }); return; }
@@ -125,7 +131,7 @@ export const Layer: z.ZodType<any> = z.any().superRefine((v, ctx) => {
 });
 
 export const Transition = z.strictObject({
-  type: z.enum(['cut', 'fade', 'dip', 'push', 'cover', 'reveal', 'wipe', 'iris', 'zoom', 'whip', 'split', 'bars']),
+  type: z.enum(['cut', 'fade', 'dip', 'push', 'cover', 'reveal', 'wipe', 'iris', 'zoom', 'whip', 'split', 'bars', 'blur']),
   duration: z.number().min(0).max(4).optional(), direction: z.enum(['left', 'right', 'up', 'down']).optional(), ease: Ease.optional(), color: Color.optional(),
   origin: z.tuple([z.number(), z.number()]).optional().describe('iris/zoom centre, 0..1'),
 });
@@ -143,7 +149,7 @@ const TypeRole = z.strictObject({ font: z.string(), weight: z.number().optional(
 export const Theme = z.strictObject({
   colors: z.object({ background: Color, surface: Color, ink: Color, muted: Color, accent: Color }).catchall(Color),
   type: z.strictObject({ display: TypeRole, heading: TypeRole.optional(), body: TypeRole, label: TypeRole.optional(), mono: TypeRole.optional() }),
-  motion: z.strictObject({ ease: Ease.optional(), duration: z.number().optional(), stagger: z.number().optional(), exitEase: Ease.optional(), exitDuration: z.number().optional() }).optional(),
+  motion: z.strictObject({ ease: Ease.optional(), duration: z.number().optional(), stagger: z.number().optional(), exitEase: Ease.optional(), exitDuration: z.number().optional(), motionBlur: z.number().min(0).max(3).optional() }).optional(),
   emphasis: Emphasis.optional(), radius: z.number().optional(), grain: z.number().min(0).max(1).optional(), vignette: z.number().min(0).max(1).optional(),
 });
 export const Audio = z.strictObject({

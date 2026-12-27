@@ -28,6 +28,7 @@
 | `generate_voiceover` | Record the narration of every scene with a voice that runs on this computer, time every word, and lengthen scenes that are too short for their line. |
 | `update_voiceover` | Change the narrator, speed, pronunciation or the words of particular scenes, and record again. |
 | `create_video_preview` | Render a fast preview video with sound, check it, and show frames from it. |
+| `compare_with_reference` | Measure the newest preview the way the reference was measured and show both side by side. |
 | `render_final_video` | Render the full-quality film and verify the file. |
 | `get_render_status` | Progress or result of a background job. |
 | `cancel_job` | Stop a running render or analysis. |

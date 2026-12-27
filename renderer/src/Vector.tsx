@@ -3,6 +3,17 @@ import { getLength, getPointAtLength, interpolatePath } from '@remotion/paths';
 import { animState, clamp, color, fill, fontCss, fxStyle, key, mix, role, useFilm } from './ctx.tsx';
 import { ease } from '../../app/easing.ts';
 
+/** A pointer whose tip sits exactly on 0,0. */
+export const Pointer: React.FC<{ kind?: string; size: number; c: string }> = ({ kind, size, c }) => <svg viewBox="0 0 24 24" width={size} height={size} style={{ position: 'absolute', left: (kind === 'hand' ? -8 / 24 : -5 / 24) * size, top: (kind === 'hand' ? -2 / 24 : -2.5 / 24) * size, overflow: 'visible', filter: `drop-shadow(0 ${size * 0.06}px ${size * 0.1}px rgba(0,0,0,.22))` }}>
+  {kind === 'hand' ? <><path d="M6 14V4a2 2 0 0 1 4 0v4a2 2 0 0 1 4 .6 2 2 0 0 1 4 1.2A2 2 0 0 1 22 11v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-6-2.34l-3.6-3.6a2 2 0 0 1 2.84-2.82z" fill="#fff" stroke={c} strokeWidth={1.5} strokeLinejoin="round" /><path d="M10 8v3.4M14 8.6v2.8M18 9.8v1.8" stroke={c} strokeWidth={1.3} strokeLinecap="round" fill="none" /></> : <path d="M5 2.5 19.5 14l-6.6.7L9.3 21z" fill={c} stroke="#fff" strokeWidth={1.6} strokeLinejoin="round" />}
+</svg>;
+export const CursorLayer: React.FC<{ l: any; t: number }> = ({ l, t }) => {
+  const { film: { theme } } = useFilm(), size = l.size ?? 72, last = (l.clicks ?? []).filter((q: any) => t >= q.at - 0.08).at(-1), d = last ? t - last.at : 9, press = d < 0 ? 1 + d / 0.08 : clamp(1 - d / 0.22);
+  return <div style={{ position: 'relative', width: 0, height: 0 }}>
+    {d >= 0 && d < 0.6 ? <div style={{ position: 'absolute', width: size * 1.6, height: size * 1.6, margin: -size * 0.8, borderRadius: 999, border: `${size * 0.05}px solid ${color('accent', theme)}`, transform: `scale(${mix(0.15, 1, ease('expo-out')(d / 0.6))})`, opacity: 1 - d / 0.6 }} /> : null}
+    <div style={{ transform: `scale(${1 - 0.16 * press})` }}><Pointer kind={l.kind ?? 'hand'} size={size} c={color(l.color ?? 'ink', theme)} /></div>
+  </div>;
+};
 const num = (v: any, ref: number, fb: number) => (v === undefined ? fb : typeof v === 'number' ? v : (parseFloat(v) / 100) * ref);
 export function useBox(l: any, t: number, fw = 200, fh = 200) {
   const { film: { format } } = useFilm();

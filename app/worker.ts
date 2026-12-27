@@ -80,6 +80,15 @@ const kinds: Record<string, () => Promise<any>> = {
       } finally { await s.close(); }
     });
   },
+  async compare() {
+    const { matchReference } = await import('./director.ts'), p = st.load(slug), rt = runtime(), out = st.at(slug, 'analysis', 'film'), file = st.at(slug, A.file), ref = st.readJson<any>(st.at(slug, 'analysis', 'measurements.json'))!;
+    fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true });
+    await run(rt.python, ['-I', path.join(ROOT, 'video-analysis/analyze.py'), file, out, rt.ffmpeg, rt.ffprobe, rt.vision], { onLine: (l) => { const m = /^@@([\d.]+) (.*)/.exec(l); if (m) on(Number(m[1]) * 0.85, 'Measuring this film'); } });
+    const mine = st.readJson<any>(path.join(out, 'measurements.json'))!; on(0.9, 'Putting both side by side');
+    const strip = async (src: string, len: number, name: string) => { const cells = await Promise.all(Array.from({ length: 15 }, async (_, i) => { const t = len * ((i + 0.5) / 15), f = path.join(out, `${name}-${i}.jpg`); await run(rt.ffmpeg, ['-y', '-v', 'error', '-ss', t.toFixed(3), '-i', src, '-frames:v', '1', '-vf', 'scale=min(iw\\,960):-2', '-q:v', '3', f]); return { file: f, label: `${name} ${t.toFixed(1)}s` }; })), f = path.join(out, `${name}.jpg`); await sheet(cells, f); return rel(f); };
+    const sheets = [await strip(st.at(slug, p.reference!.file), ref.technical.duration, 'reference'), await strip(file, mine.technical.duration, 'film')];
+    return { match: matchReference(ref, mine, st.film(p, A.cut).film, p.reference!.profile?.effects ?? []), sheets, version: A.version };
+  },
   preview: () => render('preview'), final: () => render('final'),
 };
 async function render(quality: 'preview' | 'final') {

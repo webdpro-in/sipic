@@ -4,21 +4,48 @@
   "installCommand": "echo 'The public pages need no packages'",
   "buildCommand": "cd .. && SIPIC_URL=https://sipic.waspid.com node cloud/static.ts app/out",
   "outputDirectory": "out",
-  "cleanUrls": true,
-  "redirects": [
-    { "source": "/favicon.ico", "destination": "/mark.svg", "permanent": true }
-  ],
-  "rewrites": [
-    { "source": "/:page(connect|signin|signup|studio|sipic-plugin.zip)", "destination": "/soon" }
-  ],
-  "headers": [
+  "routes": [
     {
-      "source": "/(.*)",
-      "headers": [
-        { "key": "Content-Security-Policy", "value": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      "src": "^/favicon\\.ico$",
+      "status": 308,
+      "headers": {
+        "Location": "/mark.svg"
+      }
+    },
+    {
+      "src": "^/((?:connect|signin|signup|signout|reset|studio|authorize|token|register|revoke|mcp|api|v|\\.well-known/oauth-[^/]+|healthz|sipic-plugin\\.zip)(?:/.*)?)$",
+      "dest": "https://drapery-prescribe-subtly.ngrok-free.dev/$1",
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": {
+            "key": "ngrok-skip-browser-warning"
+          },
+          "args": "1"
+        }
       ]
+    },
+    {
+      "src": "^/(.*)$",
+      "headers": {
+        "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+      },
+      "continue": true
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/(privacy|terms)/?$",
+      "dest": "/$1.html"
+    },
+    {
+      "src": "^/(.*)$",
+      "status": 404,
+      "dest": "/404.html"
     }
   ]
 }

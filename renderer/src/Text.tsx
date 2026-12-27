@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { animState, clamp, color, fontCss, fxStyle, orderDelay, role, useFilm } from './ctx.tsx';
+import { animState, clamp, color, fontCss, fxStyle, letterPaint, orderDelay, role, sample, shineAt, useFilm } from './ctx.tsx';
 import { ease } from '../../app/easing.ts';
 
 type Seg = { t: string; em: boolean };
@@ -25,7 +25,7 @@ export function textStyle(l: any, theme: any): React.CSSProperties {
   return {
     fontFamily: `${fontCss(l.font ?? r.font)}, "Noto Sans Devanagari Variable", sans-serif`, fontSize: size, fontWeight: l.weight ?? r.weight ?? 400,
     letterSpacing: `${l.tracking ?? r.tracking ?? 0}em`, lineHeight: l.leading ?? r.leading ?? 1.15, fontStyle: (l.italic ?? r.italic) ? 'italic' : undefined,
-    textTransform: cs === 'upper' ? 'uppercase' : cs === 'lower' ? 'lowercase' : undefined, color: color(l.color, theme, theme.colors.ink),
+    textTransform: cs === 'upper' ? 'uppercase' : cs === 'lower' ? 'lowercase' : undefined, color: l.fill ? sample(l.fill, theme, 0.35) : color(l.color, theme, theme.colors.ink),
     textAlign: l.align ?? 'left', fontKerning: 'normal', fontOpticalSizing: 'auto', textRendering: 'geometricPrecision', WebkitFontSmoothing: 'antialiased',
   };
 }
@@ -65,7 +65,9 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
   const emStyle: React.CSSProperties = { color: em.color ? color(em.color, theme) : undefined, fontFamily: em.font ? fontCss(em.font) : undefined, fontStyle: em.italic ? 'italic' : undefined, fontWeight: em.weight, };
   const markP = ease('expo-out')(clamp((t - (em.markAt ?? (l.at ?? 0) + 0.55)) / 0.7));
 
-  const inner = (s: Seg, k: React.Key, body: React.ReactNode) => <span key={k} style={s.em ? emStyle : undefined}>{body}</span>;
+  const sh = shineAt(l, t, theme), paintOf = (e: boolean) => (e ? em.fill ?? (em.color ? (sh ? em.color : undefined) : l.fill) : l.fill) ?? (sh ? l.color ?? 'ink' : undefined);
+  const inner = (s: Seg, k: React.Key, body: React.ReactNode, word = 0) => { const p = split === 'chars' ? undefined : paintOf(s.em); return <span key={k} style={{ ...(s.em ? emStyle : {}), ...(s.em && em.fill ? { color: sample(em.fill, theme, 0.35) } : {}), ...(p ? letterPaint(p, theme, sh ? { x: sh.p * 1.8 - 0.4 - word * 0.22, c: sh.c } : undefined) : {}) }}>{body}</span>; };
+  const charTint = (e: boolean, i: number) => { const p = paintOf(e); if (!p) return undefined; const u = (i + 0.5) / Math.max(1, total), c = sample(p, theme, u), k = sh ? clamp(1 - Math.abs(sh.p * 1.6 - 0.3 - u) / 0.2) : 0; return k > 0.01 ? `color-mix(in srgb, ${sh!.c} ${(k * 100).toFixed(1)}%, ${c})` : c; };
   let wi = 0, ci = 0;
   const renderWord = (w: Word, k: number) => {
     const idx = split === 'lines' ? rows[wi] ?? 0 : wi;
@@ -73,12 +75,12 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
     let body: React.ReactNode;
     if (split === 'chars') {
       body = w.segs.map((s, si) => inner(s, si, [...s.t].map((ch, j) => {
-        const f = unitFx(ci++);
-        const c = <span key={j} style={{ display: 'inline-block', ...fxStyle(f), ...(f.unitShift ? { transform: `translateY(${f.unitShift}em)` } : {}) }}>{ch}</span>;
+        const tint = charTint(s.em, ci), f = unitFx(ci++);
+        const c = <span key={j} style={{ display: 'inline-block', ...(tint ? { color: tint } : {}), ...fxStyle(f), ...(f.unitShift ? { transform: `translateY(${f.unitShift}em)` } : {}) }}>{ch}</span>;
         return masked ? <span key={j} style={{ display: 'inline-block', clipPath: MASK }}>{c}</span> : c;
       })));
     } else {
-      const segs = w.segs.map((s, si) => inner(s, si, s.t));
+      const segs = w.segs.map((s, si) => inner(s, si, s.t, wi - 1));
       if (split === 'none') body = segs;
       else {
         const f = unitFx(idx);
@@ -113,7 +115,7 @@ const Swap: React.FC<{ l: any; t: number; style: React.CSSProperties }> = ({ l, 
   const p = k === 0 ? 1 : ease(theme.motion?.ease, 'expo-out')(clamp((t - items[k].at) / D));
   const f = k === 0 ? animState({ ...l, enter: l.enter ?? { type: 'fade' } }, t, theme, unit) : null;
   return <div style={{ ...style, display: 'inline-grid', justifyItems: style.textAlign === 'center' ? 'center' : style.textAlign === 'right' ? 'end' : 'start', clipPath: 'inset(-0.1em -0.3em -0.16em)', whiteSpace: 'nowrap', width: 'max-content', ...(f ? fxStyle(f) : {}) }}>
-    {items.map((it, i) => <span key={i} {...(i === k ? { 'data-w': '' } : {})} style={{ gridArea: '1/1', visibility: i === k || (i === k - 1 && p < 1) ? 'visible' : 'hidden', transform: i === k ? `translateY(${(1 - p) * 125 + (f?.unitShift ?? 0) * 100}%)` : i === k - 1 ? `translateY(${-p * 125}%)` : undefined }}>{plain(it.text)}</span>)}
+    {items.map((it, i) => <span key={i} {...(i === k ? { 'data-w': '' } : {})} style={{ gridArea: '1/1', visibility: i === k || (i === k - 1 && p < 1) ? 'visible' : 'hidden', transform: i === k ? `translateY(${(1 - p) * 125 + (f?.unitShift ?? 0) * 100}%)` : i === k - 1 ? `translateY(${-p * 125}%)` : undefined }}><span style={l.fill ? letterPaint(l.fill, theme) : undefined}>{plain(it.text)}</span></span>)}
   </div>;
 };
 const Marquee: React.FC<{ l: any; t: number; style: React.CSSProperties }> = ({ l, t, style }) => {
@@ -123,7 +125,7 @@ const Marquee: React.FC<{ l: any; t: number; style: React.CSSProperties }> = ({ 
   const { film } = useFilm();
   const n = w ? Math.ceil((film.format.width * 1.5) / w) + 2 : 3;
   const s = w ? ((t * l.marquee) % w + w) % w : 0;
-  return <div style={{ ...style, whiteSpace: 'pre', transform: `translateX(${-s}px)`, width: 'max-content' }}>{Array.from({ length: n }, (_, i) => <span key={i} ref={i ? undefined : r} style={{ display: 'inline-block' }}>{plain(l.text)}{'\u2003'}</span>)}</div>;
+  return <div style={{ ...style, whiteSpace: 'pre', transform: `translateX(${-s}px)`, width: 'max-content' }}>{Array.from({ length: n }, (_, i) => <span key={i} ref={i ? undefined : r} style={{ display: 'inline-block', ...(l.fill ? letterPaint(l.fill, film.theme) : {}) }}>{plain(l.text)}{'\u2003'}</span>)}</div>;
 };
 export const NumberLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, t, until }) => {
   const { film: { theme }, unit } = useFilm();
@@ -134,6 +136,6 @@ export const NumberLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l
   const st = textStyle({ role: 'display', ...l }, theme);
   const f = animState(l, t, theme, unit, 0, until);
   return <div style={{ ...st, ...fxStyle(f), fontVariantNumeric: 'tabular-nums', display: 'inline-grid', whiteSpace: 'nowrap', width: 'max-content', clipPath: f.unitShift ? MASK : fxStyle(f).clipPath }}>
-    <span style={{ gridArea: '1/1', visibility: 'hidden' }}>{s(l.to)}</span><span style={{ gridArea: '1/1', textAlign: l.align ?? 'left', transform: f.unitShift ? `translateY(${f.unitShift}em)` : undefined }}>{s(v)}</span>
+    <span style={{ gridArea: '1/1', visibility: 'hidden' }}>{s(l.to)}</span><span style={{ gridArea: '1/1', textAlign: l.align ?? 'left', transform: f.unitShift ? `translateY(${f.unitShift}em)` : undefined }}><span style={l.fill ? letterPaint(l.fill, theme) : undefined}>{s(v)}</span></span>
   </div>;
 };

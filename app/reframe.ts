@@ -15,7 +15,7 @@ function boxOf(l: any, W: number, H: number): Box {
   let w: number, h: number, x = num(l.x, W), y = num(l.y, H);
   if (isText(l)) { const s = l.size ?? 64; w = longest(l) * s * em(l); h = lines(l) * s * 1.08; if (l.w !== undefined && w > num(l.w, W)) { h *= Math.ceil(w / num(l.w, W)); w = num(l.w, W); } }
   else if (l.type === 'path') { try { const b = getBoundingBox(l.d); return { l: x + b.x1, t: y + b.y1, r: x + b.x2, b: y + b.y2 }; } catch { w = num(l.w, W, W / 2); h = num(l.h, H, H / 2); } }
-  else if (l.type === 'icon') w = h = l.size ?? num(l.w, W, 96);
+  else if (l.type === 'icon' || l.type === 'cursor') w = h = l.size ?? num(l.w, W, 96);
   else { w = num(l.w, W, l.type === 'group' ? W : 400); h = num(l.h, H, l.type === 'screen' || l.type === 'image' ? w * 0.625 : l.type === 'group' ? H : 300); }
   if (l.follow) try { const b = getBoundingBox(l.follow.d); return { l: x + b.x1 - w / 2, t: y + b.y1 - h / 2, r: x + b.x2 + w / 2, b: y + b.y2 + h / 2 }; } catch { /* keep the resting box */ }
   const a = AX[side(l.anchor)], b = row(l.anchor); return { l: x - w * a, t: y - h * b, r: x + w * (1 - a), b: y + h * (1 - b) };
