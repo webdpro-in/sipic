@@ -92,15 +92,19 @@ const Env: React.FC<{ k: number; keyC: string; rimC: string; room: string }> = (
   return null;
 };
 const V3 = (a: number[]) => a as [number, number, number];
+/** Is this picture worked out without a graphics chip? Then every triangle and every sample counts. */
+let soft: boolean | undefined;
+const software = () => (soft ??= (() => { const x = document.createElement('canvas').getContext('webgl2'), e = x?.getExtension('WEBGL_debug_renderer_info'), on = !!e && /swiftshader|llvmpipe|software/i.test(String(x!.getParameter(e.UNMASKED_RENDERER_WEBGL))); x?.getExtension('WEBGL_lose_context')?.loseContext(); return on; })());
 function geometry(o: any): THREE.BufferGeometry {
+  const fine = software() ? 0.5 : 1;
   const s = o.size ?? [], pts = (o.points ?? []) as number[][];
   switch (o.geometry) {
     case 'box': return new THREE.BoxGeometry(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1);
-    case 'rounded-box': { const g = new RoundedBoxGeometry(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1, 10, s[3] ?? 0.08), k = s[4]; if (k !== undefined) { const p = g.attributes.position, h = (s[1] ?? 1) / 2; for (let i = 0; i < p.count; i++) { const f = 1 + (k - 1) * ((p.getY(i) + h) / (2 * h)); p.setX(i, p.getX(i) * f); p.setZ(i, p.getZ(i) * f); } } return g; }
-    case 'sphere': return new THREE.SphereGeometry(s[0] ?? 0.5, 96, 64);
-    case 'torus': return new THREE.TorusGeometry(s[0] ?? 0.6, s[1] ?? 0.18, 64, 192, s[2] ? (s[2] * Math.PI) / 180 : undefined);
-    case 'cylinder': return new THREE.CylinderGeometry(s[0] ?? 0.5, s[1] ?? s[0] ?? 0.5, s[2] ?? 1, 128);
-    case 'capsule': return new THREE.CapsuleGeometry(s[0] ?? 0.2, s[1] ?? 1, 24, 64);
+    case 'rounded-box': { const g = new RoundedBoxGeometry(s[0] ?? 1, s[1] ?? 1, s[2] ?? 1, 10 * fine, s[3] ?? 0.08), k = s[4]; if (k !== undefined) { const p = g.attributes.position, h = (s[1] ?? 1) / 2; for (let i = 0; i < p.count; i++) { const f = 1 + (k - 1) * ((p.getY(i) + h) / (2 * h)); p.setX(i, p.getX(i) * f); p.setZ(i, p.getZ(i) * f); } } return g; }
+    case 'sphere': return new THREE.SphereGeometry(s[0] ?? 0.5, 96 * fine, 64 * fine);
+    case 'torus': return new THREE.TorusGeometry(s[0] ?? 0.6, s[1] ?? 0.18, 64 * fine, 192 * fine, s[2] ? (s[2] * Math.PI) / 180 : undefined);
+    case 'cylinder': return new THREE.CylinderGeometry(s[0] ?? 0.5, s[1] ?? s[0] ?? 0.5, s[2] ?? 1, 128 * fine);
+    case 'capsule': return new THREE.CapsuleGeometry(s[0] ?? 0.2, s[1] ?? 1, 24 * fine, 64 * fine);
     // A thin bent blade: leaves and petals. [length, width, curl, fold, roundness of the tip]
     case 'leaf': {
       const L = s[0] ?? 1, W = s[1] ?? 0.45, curl = s[2] ?? 0.5, fold = s[3] ?? 0.35, tip = s[4] ?? 1, N = 24, K = 10, v: number[] = [], uv: number[] = [], ix: number[] = [];
@@ -214,8 +218,9 @@ const Studio: React.FC<{ l: any; t: number; solid: boolean }> = ({ l, t, solid }
   const { film: { theme, format }, unit } = useFilm(), { gl, scene, camera, size } = useThree(), L = l.lights ?? {}, r = l.render ?? {}, c = l.camera ?? {};
   const kit = useMemo(() => {
     gl.debug.onShaderError = (g, program, vs, fs) => cancelRender(new Error(`3D layer "${l.id}" could not be drawn: ${[g.getProgramInfoLog(program), g.getShaderInfoLog(vs), g.getShaderInfoLog(fs)].filter(Boolean).join(' ').slice(0, 600)}`));
-    const soft = /swiftshader|llvmpipe|software/i.test((() => { const x = gl.getContext(), e = x.getExtension('WEBGL_debug_renderer_info'); return e ? String(x.getParameter(e.UNMASKED_RENDERER_WEBGL)) : ''; })());
-    const W = gl.domElement.width, H = gl.domElement.height, F = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true, samples: soft ? 0 : 2 }, F32 = { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false };
+    const soft = software(); if (soft) gl.transmissionResolutionScale = 0.4;
+    // Without a graphics chip the light is worked out on a smaller picture with fewer samples, or a film would take hours.
+    const small = soft ? 0.5 * Math.max(0.55, Math.min(1, window.devicePixelRatio || 1)) : 1, W = Math.round(gl.domElement.width * small), H = Math.round(gl.domElement.height * small), F = { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: true, samples: soft ? 0 : 2 }, F32 = { type: THREE.FloatType, format: THREE.RGBAFormat, depthBuffer: false };
     const one = new THREE.WebGLRenderTarget(W, H, F), back = l.stage?.mirror ? new THREE.WebGLRenderTarget(W >> 1, H >> 1, { ...F, samples: 0 }) : null, eye = new THREE.PerspectiveCamera(), sum = new THREE.WebGLRenderTarget(W, H, F32), blur = [1, 2, 3, 4, 5].map((i) => [0, 1].map(() => new THREE.WebGLRenderTarget(Math.max(1, W >> i), Math.max(1, H >> i), { type: THREE.HalfFloatType, depthBuffer: false })));
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), sc = new THREE.Scene(), q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); q.frustumCulled = false; sc.add(q);
     const mk = (fs: string, u: any, o: any = {}) => new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader: `varying vec2 u;${fs}`, uniforms: u, depthTest: false, depthWrite: false, toneMapped: false, ...o });
@@ -238,12 +243,12 @@ float Y=dot(c,vec3(.2126,.7152,.0722));vec3 filmic=curve(c*.72);vec3 keep=c/(1.+
 vec2 q=u-.5;q.x*=res.x/res.y;c*=1.-vi*smoothstep(.35,1.05,length(q));c+=(h(gl_FragCoord.xy+se)-.5)*gr;float al=clamp(s.a+max(g.r,max(g.g,g.b))*(1.-s.a),0.,1.);gl_FragColor=vec4(clamp(c,0.,1.)*al,al);}`,
       { a: { value: null }, b0: { value: null }, b1: { value: null }, b2: { value: null }, b3: { value: null }, b4: { value: null }, ex: { value: 1 }, bl: { value: 0 }, co: { value: 1 }, sa: { value: 1 }, vi: { value: 0 }, gr: { value: 0 }, se: { value: 0 }, tm: { value: 0.6 }, ti: { value: new THREE.Vector3(1, 1, 1) }, res: { value: new THREE.Vector2(W, H) } }, { transparent: true, blending: THREE.NoBlending });
     const run = (m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) => { q.material = m; gl.setRenderTarget(to); gl.render(sc, cam); };
-    const lamp = (size: number) => { const d = new THREE.DirectionalLight('#fff', 1); d.castShadow = true; d.shadow.mapSize.set(size, size); d.shadow.bias = -0.0006; d.shadow.normalBias = 0.02; d.shadow.radius = 1.5; const k = d.shadow.camera; k.near = 0.5; k.far = 60; return d; };
-    return { back, eye, soft, W, H, one, sum, blur, add, lens, down, show, run, key: lamp(soft ? 1024 : 2048), dome: lamp(1024), rim: lamp(1024), spots: ((l.lights?.spots ?? []) as any[]).map((q) => { const d = new THREE.SpotLight('#fff', 1, 0, ((q.angle ?? 35) * Math.PI) / 180, q.edge ?? 0.6, 2); d.castShadow = q.shadow ?? true; d.shadow.mapSize.set(1024, 1024); d.shadow.bias = -0.0008; d.shadow.normalBias = 0.02; d.shadow.camera.near = 0.05; return d; }) };
+    const lamp = (size: number) => { const d = new THREE.DirectionalLight('#fff', 1); d.castShadow = true; if (soft) gl.shadowMap.type = THREE.PCFShadowMap; d.shadow.mapSize.set(size, size); d.shadow.bias = -0.0006; d.shadow.normalBias = 0.02; d.shadow.radius = 1.5; const k = d.shadow.camera; k.near = 0.5; k.far = 60; return d; };
+    return { back, eye, soft, W, H, one, sum, blur, add, lens, down, show, run, key: lamp(soft ? 1024 : 2048), dome: lamp(soft ? 512 : 1024), rim: lamp(soft ? 512 : 1024), spots: ((l.lights?.spots ?? []) as any[]).map((q) => { const d = new THREE.SpotLight('#fff', 1, 0, ((q.angle ?? 35) * Math.PI) / 180, q.edge ?? 0.6, 2); d.castShadow = q.shadow ?? true; d.shadow.mapSize.set(1024, 1024); d.shadow.bias = -0.0008; d.shadow.normalBias = 0.02; d.shadow.camera.near = 0.05; return d; }) };
   }, []);
   useEffect(() => { scene.add(kit.dome, kit.dome.target, kit.key, kit.key.target, kit.rim, kit.rim.target, ...kit.spots.flatMap((d) => [d, d.target])); return () => { [kit.one, kit.sum, ...kit.blur.flat()].forEach((x) => x.dispose()); }; }, []);
   useFrame(() => {
-    const cam = camera as THREE.PerspectiveCamera, N = Math.max(1, Math.round(Math.max(r.samples ?? 40, c.aperture ? 24 + Math.min(c.aperture, 6) * 8 : 0) * (kit.soft ? 0.4 : 1))), shut = (r.shutter ?? 0.5) / format.fps, reach = l.reach ?? 6, at = L.keyFrom ?? [4, 7, 6], dir = new THREE.Vector3(...V3(at)), tmp = new THREE.Vector3(), kc = new THREE.Color(color(L.keyColor, theme, '#ffffff')), sky = new THREE.Color(color(L.skyColor, theme, '#ffffff'));
+    const cam = camera as THREE.PerspectiveCamera, N = Math.max(1, Math.round(kit.soft ? Math.min((window.devicePixelRatio || 1) < 0.9 ? 4 : 8, r.samples ?? 8) : Math.max(r.samples ?? 40, c.aperture ? 24 + Math.min(c.aperture, 6) * 8 : 0))), shut = (r.shutter ?? 0.5) / format.fps, reach = l.reach ?? 6, at = L.keyFrom ?? [4, 7, 6], dir = new THREE.Vector3(...V3(at)), tmp = new THREE.Vector3(), kc = new THREE.Color(color(L.keyColor, theme, '#ffffff')), sky = new THREE.Color(color(L.skyColor, theme, '#ffffff'));
     for (const d of [kit.key, kit.dome, kit.rim]) { const k = d.shadow.camera; if (k.right !== reach) { k.left = k.bottom = -reach; k.right = k.top = reach; k.updateProjectionMatrix(); } }
     gl.toneMapping = THREE.NoToneMapping; gl.autoClear = true; gl.setClearColor(0x000000, 0); gl.setRenderTarget(kit.sum); gl.clear();
     const side = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(side, dir).normalize(), D = dir.length(), size0 = (L.softness ?? 0.45) * D * 0.5;

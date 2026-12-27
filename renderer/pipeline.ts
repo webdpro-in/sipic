@@ -138,12 +138,14 @@ export async function renderVideo(p: Project, s: Session, quality: 'preview' | '
   const cs = chunks(s, quality), dir = at(p.slug, 'animations', 'chunks');
   fs.mkdirSync(dir, { recursive: true });
   const f = (c: Chunk) => path.join(dir, `${quality}-${c.key}.mp4`), todo = cs.filter((c) => !fs.existsSync(f(c))), total = todo.reduce((n, c) => n + c.b - c.a, 0) || 1;
+  // Without a graphics chip one 3D frame already uses every core, so drawing several at once only slows it down.
+  const slow = process.platform !== 'darwin', deep = (c: Chunk) => s.film.scenes.some((x) => c.scenes.includes(x.id) && JSON.stringify(x.layers).includes('"type":"three"'));
   const prog = new Map<string, number>(), minSide = Math.min(s.film.format.width, s.film.format.height), scale = quality === 'preview' ? Math.min(1, 540 / minSide) : 1;
   for (const c of todo) {
     const tmp = f(c).replace(/\.mp4$/, `.${process.pid}.tmp.mp4`);
     await renderMedia({
-      composition: s.composition, serveUrl: s.serveUrl, inputProps: s.inputProps, codec: 'h264', outputLocation: tmp, frameRange: [c.a, c.b - 1], muted: true, scale, concurrency: Math.min(7, os.availableParallelism()), puppeteerInstance: s.browser, chromiumOptions: s.chromiumOptions,
-      imageFormat: quality === 'final' ? 'png' : 'jpeg', ...(quality === 'final' ? {} : { jpegQuality: 85 }), crf: quality === 'final' ? 10 : 21, x264Preset: quality === 'final' ? 'medium' : 'veryfast', pixelFormat: 'yuv420p', colorSpace: 'bt709', logLevel: 'error', timeoutInMilliseconds: 60000, overwrite: true,
+      composition: s.composition, serveUrl: s.serveUrl, inputProps: s.inputProps, codec: 'h264', outputLocation: tmp, frameRange: [c.a, c.b - 1], muted: true, scale, concurrency: Math.min(slow && deep(c) ? 1 : 7, os.availableParallelism()), puppeteerInstance: s.browser, chromiumOptions: s.chromiumOptions,
+      imageFormat: quality === 'final' ? 'png' : 'jpeg', ...(quality === 'final' ? {} : { jpegQuality: 85 }), crf: quality === 'final' ? 10 : 21, x264Preset: quality === 'final' ? 'medium' : 'veryfast', pixelFormat: 'yuv420p', colorSpace: 'bt709', logLevel: 'error', timeoutInMilliseconds: slow ? 180000 : 60000, overwrite: true,
       onProgress: ({ renderedFrames }: any) => { prog.set(c.key, renderedFrames); on([...prog.values()].reduce((a, b) => a + b, 0) / total, `Rendering "${c.label}"`); },
     } as any);
     fs.renameSync(tmp, f(c)); prog.set(c.key, c.b - c.a);
