@@ -33,3 +33,8 @@ test('a vertical cut keeps artwork together and type inside the frame', () => {
 });
 test('heard words align to the script and unclear speech lowers the score', () => { const h = ['you', 'have', 'sipping', 'now'].map((w, i) => ({ word: w, start: i, end: i + 0.8 })), a = align(['You', 'have', 'Sipic', 'now.'], h, 4); assert.equal(a.words.length, 4); assert.equal(a.words[3].start, 3); assert.ok(a.match < 1); assert.match(normalise('₹2 lakh', {}), /rupee/i); });
 test('claims without evidence are flagged', () => { const p: any = st.load('demo'); p.facts = [{ fact: 'It exports PDF files', source: 'site' }]; const n = dir.scriptNotes(p, { beats: [{ id: 'b', role: 'feature', voiceover: 'It cuts costs by 90 percent', on_screen: '90% cheaper', evidence: 'cuts costs by 90 percent' }], target_seconds: 10 }); assert.ok(n.some((x) => x.level !== 'advice' && /evidence|support|fact|claim/i.test(x.message)), JSON.stringify(n)); });
+
+test('the three Vercel settings files describe the same site', () => {
+  const read = (d: string) => { const { buildCommand, outputDirectory, ...same } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '..', d, 'vercel.json'), 'utf8')); return { same, site: /SIPIC_URL=\S+/.exec(buildCommand)![0] }; };
+  for (const d of ['app', 'cloud']) assert.deepEqual(read(d), read('.'));
+});

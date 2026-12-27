@@ -10,6 +10,7 @@ projects/
 # Made by the build
 cache/
 cloud/out/
+app/out/
 .vercel/
 integrations/claude/extension/manifest.json
 integrations/claude/sipic.mcpb

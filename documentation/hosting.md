@@ -13,7 +13,7 @@ The hosted version is the same studio with accounts, web pages and an address Cl
 
 ## Put the public pages on Vercel
 
-`vercel.json` builds only the home, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and keep its settings as they are. Accounts, the Claude connection and film making need the full server below; until then their addresses say accounts are not open yet. The site address is set in `vercel.json`.
+`vercel.json` builds only the home, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and leave Root Directory empty, which means the main folder. Choosing `app` or `cloud` gives the same site, because each has its own copy of the settings; change all three `vercel.json` files together. Accounts, the Claude connection and film making need the full server below; until then their addresses say accounts are not open yet. The site address is set in those files.
 
 ## Put it on a server
 
