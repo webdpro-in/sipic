@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "module": "ESNext", "moduleResolution": "Bundler", "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx", "strict": true, "noEmit": true, "allowImportingTsExtensions": true, "erasableSyntaxOnly": true,
+    "skipLibCheck": true, "types": ["node"], "noImplicitAny": true, "verbatimModuleSyntax": true
+  },
+  "include": ["app", "renderer", "mcp-server", "asset-engine/*.ts", "voice-engine/*.ts", "local-dashboard", "integrations/**/*.ts", "installation/*.ts", "cloud", "tests"]
+}

@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { WS } from './helpers.ts';
+const { ROOT, runtime } = await import('../app/config.ts'), { run } = await import('../app/proc.ts');
+const R = runtime(), clip = path.join(WS, 'truth.mp4'), out = path.join(WS, 'a');
+await run(R.python, [path.join(ROOT, 'tests/truth.py'), WS, R.ffmpeg]);
+await run(R.python, [path.join(ROOT, 'video-analysis/analyze.py'), clip, out, R.ffmpeg, R.ffprobe, R.vision]);
+const m = JSON.parse(fs.readFileSync(path.join(out, 'measurements.json'), 'utf8'));
+test('finds every scene and how each one arrives', () => { assert.equal(m.scenes.length, 5); [0, 3, 6.3, 9.3, 12.1].forEach((t, i) => assert.ok(Math.abs(m.scenes[i].start - t) < 0.35, `scene ${i + 1} at ${m.scenes[i].start}`)); const a = m.scenes.map((s: any) => s.arrives); assert.match(a[1], /cut/); assert.match(a[2], /dissolve/); assert.match(a[3], /push left/); assert.match(a[4], /dip/); });
+test('measures tempo', () => assert.ok(Math.abs(m.audio.tempoBpm - 120) < 2, String(m.audio.tempoBpm)));
+test('reads the text on screen', () => { const t = m.scenes.map((s: any) => s.text.map((x: any) => x.text).join(' ')); ['Every rupee counts', 'Track it live', 'Close in seconds', 'Built for finance', 'Start today'].forEach((w, i) => assert.ok(t[i].includes(w), `${w} / ${t[i]}`)); });
+test('reads background colours within a small error', () => { const h = m.scenes[2].background.hex.match(/#(..)(..)(..)/).slice(1).map((x: string) => parseInt(x, 16)); [250, 160, 60].forEach((v, i) => assert.ok(Math.abs(h[i] - v) < 9, h.join())); });

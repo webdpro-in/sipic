@@ -1,0 +1,40 @@
+# Hosting Sipic
+
+The hosted version is the same studio with accounts, web pages and an address Claude can connect to. Everything for it is in `cloud/`.
+
+| Part | What it does |
+| --- | --- |
+| `server.ts`, `pages.ts`, `site/` | The website, accounts, films pages and file links |
+| `oauth.ts` | Lets Claude act for an account after its owner presses Allow |
+| `tools.ts` | The studio's tools, without anything that touches a personal computer |
+| `plugin.ts`, `SKILL.md` | `sipic.zip`, the file people add to Claude: the `/sipic` command and the connection |
+| `browser.ts` | A separate container that opens product websites. It holds no account data |
+| `compose.yml`, `Dockerfile`, `Caddyfile` | The server setup, with an automatic HTTPS certificate |
+
+## Put the public pages on Vercel
+
+`vercel.json` builds only the home, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and keep its settings as they are. Accounts, the Claude connection and film making need the full server below; until then their addresses say accounts are not open yet. The site address is set in `vercel.json`.
+
+## Put it on a server
+
+Use a Linux server with Docker, 4 cores and 16 GB of memory. Point the domain and its `www` name at the server, open ports 80 and 443, copy this folder without `projects`, `node_modules`, `.venv`, `cache` and `config`, and run:
+
+    SIPIC_DOMAIN=example.com docker compose -f cloud/compose.yml up -d --build
+
+Settings, all optional: `SIPIC_SIGNUP` (`invite` or `open`), `SIPIC_FILMS_PER_MONTH` (10), `SIPIC_CONTACT` (an email address to show on the site).
+
+## Run it
+
+    docker compose -f cloud/compose.yml exec -u node app node cloud/admin.ts invite 5
+    docker compose -f cloud/compose.yml exec -u node app node cloud/admin.ts users
+    docker compose -f cloud/compose.yml exec -u node app node cloud/admin.ts reset person@example.com
+    docker compose -f cloud/compose.yml exec -u node app node cloud/admin.ts films person@example.com 50
+
+There is no email sending yet: a forgotten password needs the `reset` command, and email addresses are not verified. Keep sign-up on `invite` until both exist. All data is in the `sipic_data` volume; back it up.
+
+## Limits to know
+
+- One film renders at a time. Others wait their turn.
+- YouTube and Instagram often refuse downloads from servers. People then add the file on their project page.
+- Remotion, the drawing engine, is free for companies of up to 3 people. Larger ones need its paid licence.
+- Hindi voices are Mac voices and are not on the server.

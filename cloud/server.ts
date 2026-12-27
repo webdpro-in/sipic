@@ -1,0 +1,143 @@
+// Sipic on the web: the public site, accounts, each account's films, and the address Claude connects to.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
+import { mcpAuthRouter } from '@modelcontextprotocol/sdk/server/auth/router.js';
+import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CACHE, ROOT, tenant, type Tenant } from '../app/config.ts';
+import * as jobs from '../app/jobs.ts';
+import { KINDS, UserError, checkUrl, kindOf } from '../app/security.ts';
+import * as st from '../app/store.ts';
+import { importAsset, setReference } from '../app/studio.ts';
+import { createServer } from '../mcp-server/server.ts';
+import { DATA, all, checkPassword, db, hash, hashPassword, newSession, now, one, run, sessionUser, signed, sweep, workspace, type User } from './db.ts';
+import { approve, connections, provider } from './oauth.ts';
+import * as page from './pages.ts';
+import { pluginZip } from './plugin.ts';
+import { cloudInstructions, cloudTools, link, linkOk, publish } from './tools.ts';
+
+if (process.env.SIPIC_CLOUD !== '1') throw new Error('Start the hosted service with SIPIC_CLOUD=1');
+const BASE = (process.env.SIPIC_URL ?? 'http://localhost:8080').replace(/\/$/, ''), PORT = Number(process.env.PORT ?? 8080), SECURE = BASE.startsWith('https:'), OPEN = process.env.SIPIC_SIGNUP === 'open';
+const LIMIT = { films: Number(process.env.SIPIC_FILMS_PER_MONTH ?? 10), gb: Number(process.env.SIPIC_GB_PER_ACCOUNT ?? 3), projects: 40, atOnce: 2, file: 500e6 };
+const COOKIE = SECURE ? '__Host-sipic' : 'sipic', SITE = path.join(ROOT, 'cloud/site'), tmp = path.join(DATA, 'tmp');
+fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(tmp, { recursive: true }); fs.mkdirSync(CACHE, { recursive: true });
+
+const cookie = (q: Request) => new RegExp(`(?:^|;\\s*)${COOKIE}=([\\w-]+)`).exec(q.headers.cookie ?? '')?.[1];
+const app = express(); app.disable('x-powered-by'); app.set('trust proxy', Number(process.env.SIPIC_PROXIES ?? 1));
+const csp = (extra = '') => `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'${extra}; frame-ancestors 'none'; base-uri 'none'`;
+app.use((q, r, next) => {
+  r.set({ 'content-security-policy': csp(), 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', ...(SECURE ? { 'strict-transport-security': 'max-age=31536000' } : {}) });
+  if (q.path === '/authorize') r.set({ 'content-security-policy': csp(' https://claude.ai https://claude.com http://localhost:* http://127.0.0.1:*'), 'referrer-policy': 'no-referrer' });
+  next();
+});
+/** Forms and page actions must come from our own pages. */
+const own = (q: Request, r: Response, next: NextFunction) => { const o = q.headers.origin; if (o ? o !== BASE : q.headers['sec-fetch-site'] && q.headers['sec-fetch-site'] !== 'same-origin') { r.status(403).send(page.message('That request did not come from this site', 'Go back and try again.')); return; } next(); };
+const limiter = (max: number, minutes: number, key?: (q: Request) => string) => rateLimit({ windowMs: minutes * 60e3, limit: max, standardHeaders: true, legacyHeaders: false, keyGenerator: key ?? ((q) => ipKeyGenerator(q.ip ?? '')), handler: (_q, r) => void r.status(429).send(page.message('Too many tries', 'Wait a few minutes, then try again.')) });
+const me = (q: Request) => sessionUser(cookie(q)), safeNext = (s: unknown) => (typeof s === 'string' && /^\/(?![/\\])[^\s\\]*$/.test(s) ? s : '/studio');
+const form = express.urlencoded({ extended: false, limit: '40kb' });
+const signIn = (r: Response, u: string, next: string) => { r.cookie(COOKIE, newSession(u), { httpOnly: true, secure: SECURE, sameSite: 'lax', path: '/', maxAge: 30 * 864e5 }); r.redirect(303, next); };
+
+/* ---------- public pages ---------- */
+const html = (f: (q: Request) => string) => (q: Request, r: Response) => { r.set('cache-control', 'no-cache').send(f(q)); };
+app.get('/', html((q) => page.home(BASE, me(q)))); app.get('/connect', html((q) => page.connect(BASE, me(q)))); app.get('/privacy', html((q) => page.privacy(me(q), LIMIT))); app.get('/terms', html((q) => page.terms(me(q))));
+app.get('/sipic-plugin.zip', (_q, r) => { r.set({ 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="sipic.zip"', 'cache-control': 'no-cache' }).send(pluginZip(BASE)); });
+app.get('/healthz', (_q, r) => { one('SELECT 1'); r.json({ ok: true }); });
+app.get('/robots.txt', (_q, r) => { r.type('text').send('User-agent: *\nDisallow: /studio\nDisallow: /v/\nDisallow: /authorize\n'); });
+app.get('/favicon.ico', (_q, r) => r.redirect(301, '/mark.svg'));
+app.use(express.static(SITE, { maxAge: '1h', index: false }));
+
+/* ---------- accounts ---------- */
+app.get('/signin', html((q) => page.signIn(safeNext(q.query.next)))); app.get('/signup', html((q) => page.signUp(safeNext(q.query.next), !OPEN)));
+app.post('/signin', form, own, limiter(20, 15), limiter(10, 15, (q) => `e:${String(q.body?.email).toLowerCase().slice(0, 200)}`), async (q, r) => {
+  const next = safeNext(q.body.next), email = String(q.body.email ?? '').trim().toLowerCase(), u = await checkPassword(email, String(q.body.password ?? '').slice(0, 200));
+  if (!u) return void r.status(401).send(page.signIn(next, 'That email and password do not match.', email)); signIn(r, u.id, next);
+});
+app.post('/signup', form, own, limiter(10, 60), async (q, r) => {
+  const b = q.body, next = safeNext(b.next), email = String(b.email ?? '').trim().toLowerCase(), name = String(b.name ?? '').trim().slice(0, 60), pw = String(b.password ?? ''), bad = (m: string) => void r.status(400).send(page.signUp(next, !OPEN, m, { email, name, invite: String(b.invite ?? '') }));
+  if (!name) return bad('Enter your name.'); if (!/^[^\s@]{1,64}@[^\s@]+\.[^\s@]{2,}$/.test(email) || email.length > 200) return bad('Enter a valid email address.'); if (pw.length < 10 || pw.length > 200) return bad('Use a password with at least 10 characters.');
+  const code = hash(String(b.invite ?? '').trim().toUpperCase()), id = crypto.randomBytes(9).toString('hex'), pass = await hashPassword(pw);
+  if (!OPEN && !one('SELECT 1 FROM invites WHERE hash=? AND uses>0', code)) return bad('That invite code is not valid.');
+  if (one('SELECT 1 FROM users WHERE email=?', email)) return bad('An account with that email already exists. Sign in instead.');
+  db.exec('BEGIN IMMEDIATE'); try { if (!OPEN && !run('UPDATE invites SET uses=uses-1 WHERE hash=? AND uses>0', code)) throw new UserError('That invite code is not valid.'); run('INSERT INTO users VALUES(?,?,?,?,?,NULL)', id, email, name, pass, now()); db.exec('COMMIT'); } catch (e: any) { db.exec('ROLLBACK'); return bad(e instanceof UserError ? e.message : 'That did not work. Try again.'); }
+  fs.mkdirSync(workspace(id), { recursive: true, mode: 0o700 }); signIn(r, id, next === '/studio' ? '/connect' : next);
+});
+app.post('/signout', form, own, (q, r) => { run('DELETE FROM sessions WHERE hash=?', hash(cookie(q) ?? '')); r.clearCookie(COOKIE, { path: '/', secure: SECURE, httpOnly: true, sameSite: 'lax' }); r.redirect(303, '/'); });
+const reset = (t: unknown) => one<{ user: string }>('SELECT user FROM resets WHERE hash=? AND expires>?', hash(String(t ?? '')), now());
+app.get('/reset', html((q) => (reset(q.query.t) ? page.reset(String(q.query.t)) : page.message('This link has expired', 'Ask for a new one.'))));
+app.post('/reset', form, own, limiter(10, 60), async (q, r) => {
+  const x = reset(q.body.t), pw = String(q.body.password ?? ''); if (!x) return void r.status(400).send(page.message('This link has expired', 'Ask for a new one.')); if (pw.length < 10 || pw.length > 200) return void r.status(400).send(page.reset(String(q.body.t), 'Use a password with at least 10 characters.'));
+  // A new password also signs out every browser and disconnects every Claude.
+  run('UPDATE users SET pass=? WHERE id=?', await hashPassword(pw), x.user); for (const t of ['resets', 'sessions', 'tokens', 'codes']) run(`DELETE FROM ${t} WHERE user=?`, x.user); signIn(r, x.user, '/studio');
+});
+
+/* ---------- limits ---------- */
+export function sizeOf(d: string): number { let n = 0; try { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) n += sizeOf(f); else if (e.isFile()) n += fs.statSync(f).size; } } catch { /* removed meanwhile */ } return n; }
+const filmsUsed = (u: string) => one<{ n: number }>("SELECT COUNT(*) n FROM usage WHERE user=? AND kind='final' AND at>?", u, now() - 30 * 86400)!.n, allowed = (u: User) => u.films ?? LIMIT.films;
+function tenantOf(u: User): Tenant {
+  return { id: u.id, workspace: workspace(u.id), guard: (kind) => {
+    const busy = st.list().flatMap((p) => jobs.jobs(p.slug)).filter((j) => j.state === 'running' || j.state === 'queued').length;
+    if (busy >= LIMIT.atOnce) throw new UserError(`${busy} jobs are already running on this account. Wait for one to finish; get_render_status shows progress.`);
+    if (sizeOf(workspace(u.id)) > LIMIT.gb * 1e9) throw new UserError(`This account is using its full ${LIMIT.gb} GB. The user can delete old projects at ${BASE}/studio`);
+    if (kind === 'final' && filmsUsed(u.id) >= allowed(u)) throw new UserError(`This account has made its ${allowed(u)} final films for the last 30 days. Previews still work.`);
+    run('INSERT INTO usage VALUES(?,?,?)', u.id, kind, now());
+  } };
+}
+const as = <T>(u: User, f: () => T): T => tenant.run(tenantOf(u), f);
+
+/* ---------- Claude ---------- */
+const auth = provider(BASE, cookie), meta = `${BASE}/.well-known/oauth-protected-resource/mcp`;
+// Claude's servers share a few addresses, so the per-address limits here are far above what one person needs.
+app.use(mcpAuthRouter({ provider: auth, issuerUrl: new URL(BASE), resourceServerUrl: new URL(`${BASE}/mcp`), scopesSupported: ['films'], resourceName: 'Sipic', clientRegistrationOptions: { clientSecretExpirySeconds: 0, rateLimit: { windowMs: 36e5, max: 600 } }, tokenOptions: { rateLimit: { windowMs: 9e5, max: 5000 } }, authorizationOptions: { rateLimit: { windowMs: 9e5, max: 60 } } }));
+app.post('/authorize/approve', form, own, (q, r) => {
+  const u = me(q), [box, sig] = String(q.body.box ?? '').split('.'); let x: any; try { if (signed(`consent:${box}`, sig ?? '')) x = JSON.parse(Buffer.from(box, 'base64url').toString()); } catch { /* handled below */ }
+  if (!u || !x || x.u !== u.id || x.e < now()) return void r.status(400).send(page.message('This request has expired', 'Go back to Claude and press Connect again.'));
+  if (q.body.answer !== 'allow') { const z = new URL(x.r); z.searchParams.set('error', 'access_denied'); if (x.s) z.searchParams.set('state', x.s); return void r.redirect(303, z.href); } r.redirect(303, approve(u.id, x));
+});
+const TOOLS = cloudTools(BASE);
+app.post('/mcp', requireBearerAuth({ verifier: auth, resourceMetadataUrl: meta, expectedResource: `${BASE}/mcp` } as any), limiter(240, 1, (q) => `u:${(q as any).auth.extra.user}`), express.json({ limit: '4mb' }), async (q, r) => {
+  const u = one<User>('SELECT * FROM users WHERE id=?', (q as any).auth.extra.user); if (!u) return void r.status(401).end();
+  await as(u, async () => { const s = createServer({ tools: TOOLS, instructions: cloudInstructions, clean: publish(BASE, u.id), website: BASE }), t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true }); r.on('close', () => { void t.close(); void s.close(); }); await s.connect(t as any); await t.handleRequest(q as any, r, q.body); });
+});
+app.all('/mcp', (_q, r) => void r.status(405).set('allow', 'POST').json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Use POST' } }));
+
+/* ---------- finished files, by signed link ---------- */
+const send = (r: Response, root: string, rel: string, dl: boolean) => {
+  // Anything an account uploaded is served as inert data, never as a page of this site.
+  r.set({ 'content-security-policy': "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; sandbox", 'cache-control': 'private, max-age=3600', 'x-robots-tag': 'noindex' }); const e = path.extname(rel).toLowerCase(); if (dl || !['.mp4', '.jpg', '.png', '.vtt', '.webp'].includes(e)) r.attachment(path.basename(rel));
+  r.sendFile(rel, { root, dotfiles: 'deny' }, (x: any) => { if (x && !r.headersSent) r.status(404).type('html').send(page.message('File not found', 'It may have been deleted.')); });
+};
+app.get('/v/:user/:exp/:sig/*path', (q, r) => { const { user, exp, sig } = q.params as any, rel = ([] as string[]).concat((q.params as any).path).join('/'); if (!/^[0-9a-f]{18}$/.test(user) || !linkOk(user, exp, sig, rel)) return void r.status(403).send(page.message('This link has expired', `Sign in to Sipic to open your films again.`)); send(r, workspace(user), rel, 'download' in q.query); });
+
+/* ---------- the account's own pages ---------- */
+const need = (q: Request, r: Response, next: NextFunction) => { const u = me(q); if (!u) { if (q.path.startsWith('/api/')) r.status(401).json({ error: 'Sign in again' }); else r.redirect(303, `/signin?next=${encodeURIComponent(q.originalUrl)}`); return; } r.set('cache-control', 'no-store'); (q as any).me = u; next(); };
+const view = (u: User, slug: string) => { const p = st.load(slug), js = jobs.jobs(slug).slice(0, 5); return { slug, name: p.name, updated: p.updated, reference: p.reference && { name: p.reference.name, ready: p.reference.analysed }, scenes: p.cuts[p.cut]?.film.scenes.length ?? 0, assets: p.assets.map((a) => ({ id: a.id, kind: a.kind, name: a.name })), docs: (p.product?.documents ?? []).map((d: any) => d.name),
+  job: js.filter((j) => j.state === 'running' || j.state === 'queued').map((j) => ({ kind: j.kind, step: j.step, progress: j.progress }))[0], films: [...new Map(p.renders.filter((x) => x.verified && fs.existsSync(st.at(slug, x.file))).map((x) => [x.file, x])).values()].sort((a, b) => b.created.localeCompare(a.created)).slice(0, 12).map((x) => ({ url: link(BASE, u.id, slug, x.file), subs: (x.subtitles ?? []).filter((s: string) => s.endsWith('.srt')).map((s: string) => link(BASE, u.id, slug, s))[0], quality: x.quality, cut: x.cut, version: x.version, seconds: x.seconds, w: x.format.width, h: x.format.height, mb: x.bytes / 1e6, created: x.created })) }; };
+app.get('/studio', need, (q: any, r) => as(q.me, () => { const l = st.list().map((p) => view(q.me, p.slug)); r.send(page.studio(q.me, l, { films: filmsUsed(q.me.id), max: allowed(q.me), gb: sizeOf(workspace(q.me.id)) / 1e9, maxGb: LIMIT.gb, connections: connections(q.me.id) })); }));
+app.get('/studio/:slug', need, (q: any, r) => as(q.me, () => { try { r.send(page.project(q.me, view(q.me, q.params.slug), Object.values(KINDS).flat())); } catch { r.status(404).send(page.message('Project not found', 'It may have been deleted.', q.me)); } }));
+const api = (f: (q: any, r: Response) => any) => [need, own, async (q: any, r: Response) => { try { r.json((await as(q.me, () => f(q, r))) ?? { ok: true }); } catch (e: any) { if (!(e instanceof UserError)) console.error(e); if (!r.headersSent) r.status(400).json({ error: e instanceof UserError ? publish(BASE, q.me.id)(e.message) : 'That did not work. Try again.' }); } }];
+app.get('/api/p/:slug', ...api((q) => view(q.me, q.params.slug)));
+app.post('/api/p/:slug/link', express.json({ limit: '10kb' }), ...api(async (q) => { st.load(q.params.slug); const url = String(q.body?.url ?? '').slice(0, 2000); await checkUrl(url); return { job: jobs.start(q.params.slug, 'analyze', { url }).id }; }));
+app.post('/api/p/:slug/upload', ...api(async (q) => {
+  const slug = q.params.slug; st.load(slug); const name = path.basename(String(q.query.name ?? '')).replace(/[^\p{L}\p{N}. _()-]/gu, '_').slice(-120), kind = kindOf(name); if (!kind) throw new UserError(`${name} is not a supported file type`); if (q.query.as === 'reference' && kind !== 'video') throw new UserError('The reference must be a video');
+  const room = Math.min(LIMIT.file, LIMIT.gb * 1e9 - sizeOf(workspace(q.me.id))); if (Number(q.headers['content-length'] ?? 0) > room) throw new UserError(room < LIMIT.file ? 'There is not enough space left on this account' : 'Files over 500 MB are not supported');
+  const f = path.join(tmp, `${crypto.randomBytes(9).toString('hex')}${path.extname(name).toLowerCase()}`), w = fs.createWriteStream(f); let n = 0;
+  try {
+    for await (const d of q) { n += d.length; if (n > room) throw new UserError('That file is too large'); if (!w.write(d)) await new Promise((k) => w.once('drain', k)); } await new Promise<void>((ok, no) => w.end((e: any) => (e ? no(e) : ok()))); if (!n) throw new UserError('That file is empty');
+    if (q.query.as === 'reference') { await setReference(slug, f, name, {}, true); return { job: jobs.start(slug, 'analyze').id }; } const x: any = await importAsset(slug, f, { name, move: true }); return { asset: x.asset?.id ?? x.doc };
+  } finally { w.destroy(); fs.rmSync(f, { force: true }); }
+}));
+const stopJobs = (slug: string) => jobs.jobs(slug).forEach((j) => jobs.cancel(slug, j.id));
+app.delete('/api/p/:slug', ...api((q) => { const d = st.dirOf(q.params.slug); st.load(q.params.slug); stopJobs(q.params.slug); fs.rmSync(d, { recursive: true, force: true }); }));
+app.delete('/api/connection/:id', ...api((q) => { run('DELETE FROM tokens WHERE grp=? AND user=?', q.params.id, q.me.id); }));
+app.delete('/api/account', express.json({ limit: '2kb' }), ...api(async (q, r) => { if (!(await checkPassword(q.me.email, String(q.body?.password ?? '')))) throw new UserError('That password is not right'); st.list().forEach((p) => stopJobs(p.slug)); run('DELETE FROM users WHERE id=?', q.me.id); run('DELETE FROM usage WHERE user=?', q.me.id); fs.rmSync(workspace(q.me.id), { recursive: true, force: true }); r.clearCookie(COOKIE, { path: '/', secure: SECURE, httpOnly: true, sameSite: 'lax' }); }));
+
+app.use((q, r) => void r.status(404).send(page.message('Page not found', 'Check the address, or start from the home page.', me(q))));
+app.use((e: any, _q: Request, r: Response, _n: NextFunction) => { if (!(e.status < 500)) console.error(e); if (!r.headersSent) r.status(e.status ?? 500).send(page.message('Something went wrong', 'Try again in a moment.')); });
+sweep(); setInterval(sweep, 36e5).unref();
+/** Temporary render frames are not worth keeping: films, scripts and versions are. */
+setInterval(() => { for (const u of all<{ id: string }>('SELECT id FROM users')) { const w = workspace(u.id); if (!fs.existsSync(w)) continue; for (const p of fs.readdirSync(w)) { const d = path.join(w, p, 'renders/previews/frames'); if (fs.existsSync(d)) for (const x of fs.readdirSync(d)) { const f = path.join(d, x); if (Date.now() - fs.statSync(f).mtimeMs > 2 * 864e5) fs.rmSync(f, { recursive: true, force: true }); } } } }, 6 * 36e5).unref();
+const srv = app.listen(PORT, () => console.log(`Sipic is ready at ${BASE} (port ${PORT}), sign-up is ${OPEN ? 'open' : 'by invite'}`)); srv.requestTimeout = 30 * 60e3;
+for (const s of ['SIGTERM', 'SIGINT'] as const) process.on(s, () => { srv.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });

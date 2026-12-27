@@ -1,0 +1,202 @@
+import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { AbsoluteFill, Html5Audio, cancelRender, continueRender, delayRender, useCurrentFrame, useVideoConfig } from 'remotion';
+import type { Asset, FilmProps } from "./ctx.tsx";
+import { Ctx, FX0, animState, clamp, color, fill, fontCss, fxStyle, hash, key, mix, role, useFilm } from './ctx.tsx';
+import { NumberLayer, TextLayer } from './Text.tsx';
+import { ChartLayer, IconLayer, PathLayer, ShapeLayer, SvgLayer, useBox } from './Vector.tsx';
+import { ImageLayer, ScreenLayer, VideoLayer } from './Media.tsx';
+import { ShaderLayer, ThreeLayer } from './Gl.tsx';
+import { getLength, getPointAtLength, getTangentAtLength } from '@remotion/paths';
+import { ease } from '../../app/easing.ts';
+import { transitionSpan } from '../timing.ts';
+
+const css = (v: any) => (typeof v === 'number' ? `${v}px` : v);
+const ANCH: Record<string, [number, number]> = { tl: [0, 0], t: [50, 0], tr: [100, 0], l: [0, 50], c: [50, 50], r: [100, 50], bl: [0, 100], b: [50, 100], br: [100, 100] };
+const LEN = new Map<string, number>(), plen = (d: string) => { let n = LEN.get(d); if (n === undefined) LEN.set(d, n = getLength(d)); return n; };
+/** Position and heading of a layer that travels along a path. */
+function along(f: any, t: number) {
+  const q = ease(f.ease ?? 'cinematic')(clamp((t - (f.at ?? 0)) / (f.duration ?? 1.5))), u = clamp((f.from ?? 0) + ((f.to ?? 1) - (f.from ?? 0)) * q), n = plen(f.d) * u, p = getPointAtLength(f.d, n), g = f.orient ? getTangentAtLength(f.d, n) : null;
+  return { x: p?.x ?? 0, y: p?.y ?? 0, r: g ? (Math.atan2(g.y, g.x) * 180) / Math.PI : 0 };
+}
+const SELF_ENTER = new Set(['text', 'number', 'chart']); // these animate their own parts
+
+export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string }> = React.memo(({ l, t, end, tag }) => {
+  const { film: { theme, format }, unit } = useFilm();
+  const until = l.until;
+  const box = useBox(l, t, l.type === 'screen' ? 1000 : 400, l.type === 'group' ? format.height : 300);
+  if (t < (l.at ?? 0) - 1e-6 || (until !== undefined && t >= until)) return null;
+  const k = l.keys ?? {}, a = ANCH[l.anchor ?? 'tl'];
+  const own = SELF_ENTER.has(l.type), exitEnd = until ?? end;
+  let f = own && l.type !== 'chart' ? FX0 : l.type === 'chart' ? animState({ ...l, enter: undefined }, t, theme, unit, 0, exitEnd) : animState(l, t, theme, unit, 0, exitEnd);
+  const fo = l.follow ? along(l.follow, t) : { x: 0, y: 0, r: 0 };
+  const rx = key(k.rotateX, t, l.rotateX ?? 0), ry = key(k.rotateY, t, l.rotateY ?? 0), rz = fo.r + key(k.rotate, t, l.rotate ?? 0), s = key(k.scale, t, l.scale ?? 1);
+  const sx = s * key(k.scaleX, t, 1), sy = s * key(k.scaleY, t, 1), dx = fo.x + key(k.x, t, 0), dy = fo.y + key(k.y, t, 0), blur = (l.blur ?? 0) * (k.blur ? 0 : 1) + key(k.blur, t, 0);
+  const op = (l.opacity ?? 1) * key(k.opacity, t, 1);
+  if (op <= 0.0005) return null;
+  const tf = [`translate(${-a[0]}%, ${-a[1]}%)`];
+  if (dx || dy) tf.push(`translate3d(${dx}px, ${dy}px, 0)`);
+  if (rx || ry) tf.push(`perspective(${l.perspective ?? 1800 * unit}px) rotateX(${rx}deg) rotateY(${ry}deg)`);
+  if (rz) tf.push(`rotate(${rz}deg)`);
+  if (sx !== 1 || sy !== 1) tf.push(`scale(${sx}, ${sy})`);
+  const c = l.clip, clip = c ? (c.shape === 'circle' ? 'circle(50%)' : c.shape === 'path' ? `path("${c.d}")` : `inset(0 round ${c.radius ?? 0}px)`) : undefined;
+  const sized = !['text', 'number', 'icon', 'shape', 'path', 'screen'].includes(l.type);
+  const full = l.type === 'group' || l.type === 'shader' || l.type === 'three' || l.type === 'image' || l.type === 'video';
+  const W = l.w ?? (full ? '100%' : undefined), H = l.h ?? (full ? '100%' : undefined);
+  const autoImg = l.type === 'image' && l.w !== undefined && l.h === undefined;
+  const lw = l.w === undefined && full ? format.width : box.w, lh = l.h === undefined && full ? format.height : box.h;
+  let body: React.ReactNode;
+  switch (l.type) {
+    case 'text': body = <TextLayer l={l} t={t} until={exitEnd} />; break;
+    case 'number': body = <NumberLayer l={l} t={t} until={exitEnd} />; break;
+    case 'shape': body = <ShapeLayer l={l} t={t} draw={f.draw} />; break;
+    case 'path': body = <PathLayer l={l} t={t} draw={f.draw} />; break;
+    case 'svg': body = <SvgLayer l={l} t={t} draw={f.draw} />; break;
+    case 'icon': body = <IconLayer l={l} t={t} draw={f.draw} />; break;
+    case 'image': body = <ImageLayer l={l} t={t} end={exitEnd} />; break;
+    case 'screen': body = <ScreenLayer l={l} t={t} boxW={box.w} boxH={l.h === undefined ? undefined : box.h} />; break;
+    case 'video': body = <VideoLayer l={l} t={t} />; break;
+    case 'chart': body = <ChartLayer l={l} t={t} />; break;
+    case 'shader': body = <ShaderLayer l={l} t={t} w={lw} h={lh} />; break;
+    case 'three': body = <ThreeLayer l={l} t={t} w={lw} h={lh} />; break;
+    case 'group': body = l.children.map((ch: any) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} />); break;
+    case 'cloner': body = <ClonerLayer l={l} t={t} end={end} tag={tag} />; break;
+  }
+  const inner = fxStyle(f);
+  const isText = l.type === 'text' || l.type === 'number';
+  const masked = f.unitShift ? { clipPath: 'inset(0)' } : null;
+  return <div data-layer={l.id} data-kind={l.type} {...(isText ? { 'data-q': `${tag ?? ''}/${l.id}`, 'data-flags': `${l.allowOverlap ? 'o' : ''}${l.decorative || l.marquee ? 'd' : ''}` } : {})}
+    style={{ position: 'absolute', left: css(l.x ?? 0), top: css(l.y ?? 0), width: k.w ? box.w : sized || isText ? css(W) : undefined, height: k.h ? box.h : sized ? (autoImg ? undefined : css(H)) : undefined, opacity: op, transform: tf.join(' '), filter: blur > 0.05 ? `blur(${blur}px)` : undefined, mixBlendMode: l.blend as any, clipPath: clip }}>
+    <div style={{ width: '100%', height: '100%', ...inner, ...masked }}>{masked ? <div style={{ width: '100%', height: '100%', transform: `translateY(${clamp(f.unitShift, -1, 1) * 100}%)` }}>{body}</div> : body}</div>
+  </div>;
+});
+const ClonerLayer: React.FC<{ l: any; t: number; end: number; tag?: string }> = ({ l, t, end, tag }) => {
+  const [nx, ny] = l.count, n = nx * ny, st = l.stagger ?? 0.03, out = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const ix = j * nx + i, cx = i - (nx - 1) / 2, cy = j - (ny - 1) / 2;
+    const d = l.order === 'column' ? i * ny + j : l.order === 'center' ? Math.hypot(cx, cy) * 1.6 : l.order === 'diagonal' ? i + j : l.order === 'random' ? hash(ix + 3) * n * 0.6 : ix;
+    const ang = (ix / n) * Math.PI * 2 - Math.PI / 2, R = l.radiusPx ?? 200;
+    const pos = l.layout === 'radial' ? { left: Math.cos(ang) * R, top: Math.sin(ang) * R } : { left: cx * l.gap[0], top: cy * l.gap[1] };
+    const child = l.accent?.indices.includes(ix) ? { ...l.child, ...l.accent.patch } : l.child;
+    out.push(<div key={ix} style={{ position: 'absolute', ...pos }}><LayerView l={{ anchor: 'c', ...child, id: `${child.id}-${ix}` }} t={t - d * st} end={end} tag={tag} /></div>);
+  }
+  return <>{out}</>;
+};
+
+export const SceneView: React.FC<{ s: any; t: number }> = ({ s, t }) => {
+  const { film: { theme, format } } = useFilm();
+  const c = s.camera, cx = key(c?.x, t, 0), cy = key(c?.y, t, 0), cs = key(c?.scale, t, 1), cr = key(c?.rotate, t, 0);
+  return <AbsoluteFill style={{ background: fill(s.background ?? 'background', theme), overflow: 'hidden' }}>
+    {s.layers.map((l: any) => {
+      const d = l.depth ?? 1;
+      const v = <LayerView key={l.id} l={l} t={t} end={s.duration} tag={s.id} />;
+      return c && d ? <div key={l.id} style={{ position: 'absolute', inset: 0, transformOrigin: `${format.width / 2}px ${format.height / 2}px`, mixBlendMode: l.blend as any, transform: `scale(${Math.pow(cs, d)}) rotate(${cr * d}deg) translate3d(${-cx * d}px, ${-cy * d}px, 0)` }}>{v}</div> : v;
+    })}
+  </AbsoluteFill>;
+};
+const DEF_EASE: Record<string, string> = { fade: 'ease-in-out', dip: 'ease-in-out', reveal: 'cinematic', whip: 'expo-in-out', zoom: 'cinematic' };
+
+const Stage: React.FC<{ i: number; t: number }> = ({ i, t }) => {
+  const { film, film: { theme, format } } = useFilm();
+  const { fps } = useVideoConfig();
+  const s = film.scenes[i], prev = film.scenes[i - 1], tr = s.transition, d = transitionSpan(s, fps) / fps;
+  const cur = <SceneView s={s} t={t} />;
+  if (!prev || !d || t >= d) return cur;
+  const old = <SceneView s={prev} t={prev.duration + t} />, raw = clamp(t / d), p = clamp(ease(tr.ease, DEF_EASE[tr.type] ?? 'cinematic')(raw), -0.2, 1.2), q = 1 - p;
+  const dir = tr.direction ?? 'left', ax = dir === 'left' || dir === 'right' ? 'X' : 'Y', sg = dir === 'left' || dir === 'up' ? 1 : -1;
+  const L = (k: string, node: React.ReactNode, st: React.CSSProperties = {}) => <AbsoluteFill key={k} style={{ overflow: 'hidden', ...st }}>{node}</AbsoluteFill>;
+  const mv = (v: number) => ({ transform: `translate${ax}(${v}%)` });
+  const pc = clamp(p);
+  switch (tr.type) {
+    case 'fade': return <>{L('a', old)}{L('b', cur, { opacity: pc })}</>;
+    case 'dip': return <>{raw < 0.5 ? L('a', old) : L('b', cur)}<AbsoluteFill style={{ background: color(tr.color ?? 'ink', theme), opacity: raw < 0.5 ? ease('ease-in')(raw * 2) : 1 - ease('ease-out')(raw * 2 - 1) }} /></>;
+    case 'push': return <>{L('a', old, mv(-p * 100 * sg))}{L('b', cur, mv(q * 100 * sg))}</>;
+    case 'cover': return <>{L('a', old, { ...mv(-pc * 22 * sg), filter: `brightness(${1 - pc * 0.35})` })}{L('b', cur, mv(q * 100 * sg))}</>;
+    case 'reveal': return <>{L('b', cur, mv(q * 18 * sg))}{L('a', old, mv(-p * 100 * sg))}</>;
+    case 'wipe': { const c = clamp(q) * 100, cl = dir === 'left' ? `inset(0 0 0 ${c}%)` : dir === 'right' ? `inset(0 ${c}% 0 0)` : dir === 'up' ? `inset(${c}% 0 0 0)` : `inset(0 0 ${c}% 0)`; return <>{L('a', old)}{L('b', cur, { clipPath: cl })}</>; }
+    case 'iris': { const [ox, oy] = tr.origin ?? [0.5, 0.5], R = Math.hypot(Math.max(ox, 1 - ox) * format.width, Math.max(oy, 1 - oy) * format.height); return <>{L('a', old)}{L('b', cur, { clipPath: `circle(${pc * R}px at ${ox * 100}% ${oy * 100}%)` })}</>; }
+    case 'zoom': { const o = `${(tr.origin?.[0] ?? 0.5) * 100}% ${(tr.origin?.[1] ?? 0.5) * 100}%`; return <>{L('b', cur, { transform: `scale(${mix(0.82, 1, p)})`, transformOrigin: o })}{L('a', old, { transform: `scale(${mix(1, 2.6, p)})`, transformOrigin: o, opacity: 1 - clamp((pc - 0.25) / 0.5) })}</>; }
+    case 'whip': { const sp = Math.sin(Math.PI * pc) * 70, id = `whip${i}`; return <><svg width={0} height={0} style={{ position: 'absolute' }}><filter id={id} x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation={ax === 'X' ? `${sp} 0` : `0 ${sp}`} /></filter></svg><AbsoluteFill style={{ filter: sp > 0.5 ? `url(#${id})` : undefined }}>{L('a', old, mv(-p * 100 * sg))}{L('b', cur, mv(q * 100 * sg))}</AbsoluteFill></>; }
+    case 'split': { const c = clamp(q) * 50; return <>{L('a', old)}{L('b', cur, { clipPath: ax === 'X' ? `inset(0 ${c}%)` : `inset(${c}% 0)` })}</>; }
+    case 'bars': { const n = 6, b = Array.from({ length: n }, (_, k) => { const x = clamp((raw - (k / n) * 0.3) / 0.7), a = ease('expo-in-out')(clamp(x * 2)), z = ease('expo-in-out')(clamp(x * 2 - 1)); return <div key={k} style={{ position: 'absolute', left: 0, right: 0, top: `${(k / n) * 100}%`, height: `${100 / n + 0.2}%`, background: color(tr.color ?? 'accent', theme), transformOrigin: z > 0 ? (sg > 0 ? '0 0' : '100% 0') : sg > 0 ? '100% 0' : '0 0', transform: `scaleX(${z > 0 ? 1 - z : a})` }} />; }); return <>{raw < 0.58 ? L('a', old) : L('b', cur)}{b}</>; }
+  }
+  return cur;
+};
+
+const Grain: React.FC<{ k: number; frame: number }> = ({ k, frame }) => {
+  const url = useMemo(() => { const c = document.createElement('canvas'); c.width = c.height = 320; const x = c.getContext('2d')!, d = x.createImageData(320, 320); let s = 1234567; for (let i = 0; i < d.data.length; i += 4) { s = (s * 1664525 + 1013904223) >>> 0; d.data[i] = d.data[i + 1] = d.data[i + 2] = s >>> 24; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); return c.toDataURL(); }, []);
+  const f = Math.floor(frame / 2);
+  return <AbsoluteFill style={{ backgroundImage: `url(${url})`, backgroundPosition: `${hash(f) * 320}px ${hash(f + 99) * 320}px`, opacity: k * 0.16, mixBlendMode: 'overlay' }} />;
+};
+const Captions: React.FC<{ t: number }> = ({ t }) => {
+  const { film: { theme, format, audio }, captions } = useFilm();
+  const c = captions?.find((x) => t >= x.start && t < x.end), s = audio?.subtitles;
+  if (!s?.burn || !c) return null;
+  const size = s.size ?? Math.round(Math.min(format.width, format.height) * 0.036);
+  return <div data-q="captions/caption" data-flags="" style={{ position: 'absolute', left: '8%', right: '8%', top: css(s.y ?? '88%'), transform: 'translateY(-50%)', textAlign: 'center', textWrap: 'balance', fontFamily: fontCss(role(theme, 'body').font), fontWeight: 600, fontSize: size, lineHeight: 1.45, color: color(s.color, theme, '#fff') }}><span data-w="" style={{ background: color(s.background, theme, 'rgba(0,0,0,.72)'), padding: '0.18em 0.55em', borderRadius: '0.3em', boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone' } as any}>{c.text}</span></div>;
+};
+
+/** Block rendering until exactly the fonts this film uses are ready. */
+function useFonts(film: any, assets: Record<string, Asset>) {
+  const [ok, set] = useState(false);
+  const [h] = useState(() => delayRender('fonts'));
+  useEffect(() => {
+    const want = new Set<string>();
+    const add = (font?: string, w = 400, it = false) => { if (font) want.add(`${it ? 'italic ' : ''}${w} 48px ${fontCss(font)}`); };
+    for (const r of Object.values(film.theme.type) as any[]) { add(r.font, r.weight ?? 400, r.italic); add(r.font, 500); }
+    const em = film.theme.emphasis; if (em) add(em.font ?? film.theme.type.display.font, em.weight ?? 400, em.italic);
+    const walk = (ls: any[]) => ls.forEach((l) => { if (l.type === 'text' || l.type === 'number') { const r = role(film.theme, l.role ?? (l.type === 'number' ? 'display' : undefined)); add(l.font ?? r.font, l.weight ?? r.weight ?? 400, l.italic ?? r.italic); const e = { ...em, ...l.emphasis }; if (l.text?.includes('*')) add(e.font ?? l.font ?? r.font, e.weight ?? l.weight ?? r.weight ?? 400, e.italic); } if (l.children) walk(l.children); if (l.child) walk([l.child]); });
+    film.scenes.forEach((s: any) => walk(s.layers)); walk(film.overlays ?? []);
+    const text = 'Hamburgefonstiv 0123456789₹€$ नमस्ते —’“”';
+    (async () => {
+      for (const a of Object.values(assets)) if (a.kind === 'font' && a.family) { const f = new FontFace(a.family, `url(${a.url})`, { weight: '100 900' }); await f.load(); document.fonts.add(f); }
+      const r = await Promise.all([...want].map((w) => document.fonts.load(w, text).then((x) => [w, x.length] as const)));
+      const miss = r.filter(([w, n]) => !n && !Object.values(assets).some((a) => a.family && w.includes(a.family)));
+      if (miss.length) throw new Error(`Font not available: ${miss.map((m) => m[0]).join('; ')}`);
+      await document.fonts.ready; set(true); requestAnimationFrame(() => continueRender(h));
+    })().catch((e) => cancelRender(e));
+  }, []);
+  return ok;
+}
+const Probe: React.FC<{ frame: number }> = ({ frame }) => {
+  useLayoutEffect(() => {
+    const h = delayRender('probe');
+    requestAnimationFrame(() => {
+      const out = Array.from(document.querySelectorAll<HTMLElement>('[data-q]')).map((e) => {
+        let o = 1; for (let n: HTMLElement | null = e; n; n = n.parentElement) o *= Number(getComputedStyle(n).opacity);
+        const kids = Array.from(e.querySelectorAll<HTMLElement>('[data-w]')).map((x) => { let q = 1; for (let n: HTMLElement | null = x.querySelector('span span') ?? x; n && n !== e; n = n.parentElement) q *= Number(getComputedStyle(n).opacity); const r = x.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom, q] as const; });
+        const r = e.getBoundingClientRect(), b = kids.length ? [Math.min(...kids.map((k) => k[0])), Math.min(...kids.map((k) => k[1])), Math.max(...kids.map((k) => k[2])), Math.max(...kids.map((k) => k[3]))] : [r.left, r.top, r.right, r.bottom];
+        if (kids.length) o *= Math.max(...kids.map((k) => k[4]));
+        // How much of the words is really on top: a colour field wiping over them, or a clip, hides them from the viewer.
+        let seen = 0, tried = 0; for (let i = 0; i < 9; i++) for (let j = 0; j < 3; j++) {
+          const px = b[0] + ((i + 0.5) / 9) * (b[2] - b[0]), py = b[1] + ((j + 0.5) / 3) * (b[3] - b[1]); if (px < 0 || py < 0 || px >= innerWidth || py >= innerHeight) continue; tried++;
+          for (const n of document.elementsFromPoint(px, py)) { if (n === e || e.contains(n)) { seen++; break; } if (n.contains(e)) continue; if (/^(IMG|CANVAS|VIDEO)$/i.test(n.tagName) || (n instanceof HTMLElement && /^rgb\(|^color\(srgb [^/]+\)$/.test(getComputedStyle(n).backgroundColor) && Number(getComputedStyle(n).opacity) > 0.9)) break; }
+        }
+        const vis = tried ? seen / tried : 1; if (vis < 0.2) o = 0;
+        const box = e.offsetWidth, cs = getComputedStyle((e.querySelector('[data-line]') as HTMLElement) ?? (e.firstElementChild?.firstElementChild as HTMLElement) ?? e);
+        return { q: e.dataset.q, flags: e.dataset.flags, text: e.innerText.replace(/\s+/g, ' ').trim().slice(0, 200), box: b.map((v) => Math.round(v)), opacity: +o.toFixed(3), seen: +vis.toFixed(2), color: cs.color, size: parseFloat(cs.fontSize), weight: cs.fontWeight, over: Math.round(b[2] - b[0] - box) };
+      });
+      console.log('SIPIC_PROBE' + JSON.stringify({ frame, out }));
+      continueRender(h);
+    });
+  }, [frame]);
+  return null;
+};
+export const Film: React.FC<FilmProps> = (props) => {
+  const frame = useCurrentFrame(), { fps } = useVideoConfig(), { film } = props;
+  const ready = useFonts(film, props.assets);
+  const unit = Math.min(film.format.width, film.format.height) / 1080;
+  const ctx = useMemo(() => ({ ...props, unit }), [props, unit]);
+  if (!ready || !film.scenes.length) return <AbsoluteFill style={{ background: film.theme.colors.background }} />;
+  let i = film.scenes.length - 1;
+  while (i > 0 && frame < film.scenes[i].startFrame) i--;
+  const t = frame / fps;
+  return <Ctx.Provider value={ctx as any}><AbsoluteFill style={{ background: color('background', film.theme) }}>
+    <Stage key={film.scenes[i].id} i={i} t={(frame - film.scenes[i].startFrame) / fps} />
+    {film.overlays?.map((l: any) => <LayerView key={l.id} l={l} t={t} end={film.duration} tag="overlay" />)}
+    {film.theme.vignette ? <AbsoluteFill style={{ background: `radial-gradient(ellipse at center, transparent 52%, rgba(0,0,0,${film.theme.vignette * 0.6}))` }} /> : null}
+    {film.theme.grain ? <Grain k={film.theme.grain} frame={frame - film.scenes[i].startFrame} /> : null}
+    <Captions t={t} />
+    {props.audioUrl ? <Html5Audio src={props.audioUrl} /> : null}
+    {props.probe ? <Probe frame={frame} /> : null}
+  </AbsoluteFill></Ctx.Provider>;
+};

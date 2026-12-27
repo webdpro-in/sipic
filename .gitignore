@@ -1,0 +1,18 @@
+# Installed or downloaded by installation/install.sh
+node_modules/
+.venv/
+voice-engine/models/
+video-analysis/bin/
+# Private to this computer
+config/
+projects/
+.env*
+# Made by the build
+cache/
+cloud/out/
+.vercel/
+integrations/claude/extension/manifest.json
+integrations/claude/sipic.mcpb
+__pycache__/
+.DS_Store
+*.log

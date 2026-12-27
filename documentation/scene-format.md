@@ -1,0 +1,45 @@
+# Scene format
+
+This is the reference the assistant reads before building scenes.
+
+```text
+# Film format
+Coordinates are pixels in the film's own frame (1920x1080 for a landscape film), origin top left. Numbers or "50%".
+Scene: {id,title,purpose,duration,background?,transition?,camera?,layers[],voiceover?:{text,offset?,speed?},sfx?:[{at,type,gain?,pan?}],energy?:0..1}
+Times are seconds from the scene start, or: "50%", "end-0.6", "vo:word", "vo:word#2+0.2" (the moment the narrator says it), "beat:4" (music grid). Prefer vo: cues so pictures land on the words.
+Colours: theme names ("ink","accent"), "accent/40" for 40% alpha, or hex. Fill can be {type:"linear"|"radial",angle?,at?,stops:[[colour,0..1],...]}.
+transition describes how THIS scene arrives and plays over its first moments while the previous scene continues beneath: {type: cut|fade|dip|push|cover|reveal|wipe|iris|zoom|whip|split|bars, duration?, direction?: left|right|up|down, ease?, color?, origin?:[x,y]}
+camera: {x?,y?,scale?,rotate?} each a keyframe list; moves the whole stage. A layer's depth (0 fixed, 1 normal, >1 nearer) gives parallax.
+
+Every layer: {id,type,x,y,w?,h?,anchor?: tl|t|tr|l|c|r|bl|b|br, at?,until?,enter?,exit?,keys?,opacity?,rotate?,rotateX?,rotateY?,scale?,blur?,depth?,blend?,clip?:{shape:rect|circle|path,radius?,d?}}
+enter/exit: {type: none|fade|rise|drop|slide-left|slide-right|scale|pop|blur|wipe-right|wipe-left|wipe-up|wipe-down|iris|mask-rise|mask-drop|type|track|flip|skew-rise|draw|zoom-out, duration?, ease?, distance?, stagger?, order?: forward|reverse|center|edges|random}
+keys: {x,y,scale,scaleX,scaleY,rotate,rotateX,rotateY,opacity,blur,w,h,trimStart,trimEnd,radius: [[time,value,ease?],...]}. x and y keys are offsets from the layer's own position; the ease describes the move into that key.
+follow: {d,at,duration,ease,from,to,orient}: the layer travels along an SVG path (path coordinates are added to x,y; use anchor c). With the same at, duration and ease as a path layer's draw, it rides the drawing tip.
+ease: linear|ease-in|ease-out|ease-in-out|smooth|quart-out|expo-out|expo-in|expo-in-out|quint-in-out|cubic-in-out|cinematic|glide|anticipate|overshoot|spring|spring-soft|spring-snappy|hold or [x1,y1,x2,y2]. "hold" jumps.
+
+text: text ("\n" breaks, *word* = emphasis), role: display|heading|body|label|mono, size,weight,color,align,tracking,leading,case,italic,font, split: none|lines|words|chars (with enter), emphasis:{color,font,italic,weight,mark:underline|highlight|strike|box,markColor,markAt}, swap:[{at,text}] to replace a line in place, fit:true, outline, marquee: px/s.
+number: from,to,duration,decimals,prefix,suffix,locale ("en-IN" groups in lakhs) + text style.
+shape: kind rect|ellipse|line|ring|polygon, fill,stroke,strokeWidth,radius,sides,dash,trimStart,trimEnd,shadow. A line runs from 0,0 to w,h.
+path: d (coordinates 0..w,0..h or set viewBox), stroke,strokeWidth,fill,dash, morph:[{at,d,duration}], runners:{count,size,color,period} for dots travelling along it. enter "draw" draws it on.
+svg: markup or asset. Your own illustration. parts:[{select:"#id"|".class",at,enter,exit,keys,origin}] animates pieces independently. Use var(--accent), var(--ink), var(--muted)... for theme colours. This is the strongest tool for original diagrams and illustration.
+icon: name (Lucide, e.g. "scan-line"), size,color,strokeWidth; enter "draw" works well.
+image: asset, fit, radius, treatment:{type:mono|duotone|tint,dark,light,amount}, pan:{from:{scale,x,y},to:{...}}.
+screen: a real product screenshot. asset, frame: none|window|browser|phone|tablet, label, w (h follows the picture unless set), focus:[{at,duration,x,y,scale}] flies a camera into the picture (x,y 0..1 are the point to centre), highlights:[{at,until,rect:[x,y,w,h] 0..1,style:outline|spotlight|lift,scale?}], cursor:[{at,x,y,click}]. rotateX/rotateY tilt it in space.
+video: asset,start,rate,fit,radius.
+chart: kind line|area|bar|hbar|donut, data:[{label,value,color?}], values,labels,highlight,format:{prefix,suffix,decimals,locale}; set illustrative:true if not real product data.
+shader: preset contour|halftone|flow|lines or glsl (body of vec4 shade(vec2 uv, vec2 px, float t), uniforms c0..c3,res,k; fbm() and vnoise() exist), colors,speed,intensity.
+three: camera:{fov,position:[[t,[x,y,z]],...],lookAt}, lights:{ambient,key,rim,environment,keyColor,rimColor}, objects:[{geometry: box|rounded-box|sphere|torus|cylinder|plane|icosahedron|extrude (d = SVG path, e.g. a logo),size,material:{type:standard|glass|metal|flat|wire,color,texture:asset},position,rotation,scale (all keyframes [[t,[x,y,z],ease]]),repeat:{count,gap,stagger}}].
+group: children (coordinates relative to the group). cloner: child,count:[cols,rows],gap:[x,y],layout:grid|radial,radiusPx,stagger,order: row|column|center|diagonal|random,accent:{indices,patch}. x,y is the centre of the array.
+
+Sound cue types: whoosh, whoosh-soft, slide, tick, click, pop, impact, sub-drop, riser, swell, shimmer, type, chime. The cue time is where the sound lands, so give a whoosh the middle of the move and an impact the frame of contact.
+audio: {voice:{voice,speed,pronunciations:{"Sipic":"sip-ick"}}, music:{mood: calm|confident|cinematic|playful|minimal|driving|warm, bpm, key}, subtitles:{burn}, loudness}
+QA flags on text: allowOverlap, decorative.
+
+Example scene:
+{"id":"problem","title":"The pile","purpose":"Let the viewer feel the mess before the product removes it","duration":4.2,"background":"background","transition":{"type":"cut"},
+"camera":{"scale":[[0,1],["end",1.06,"linear"]]},
+"layers":[
+{"id":"rows","type":"cloner","x":"50%","y":"50%","count":[9,7],"gap":[210,130],"order":"random","stagger":0.02,"depth":0.6,"child":{"id":"r","type":"shape","kind":"rect","w":180,"h":96,"radius":6,"stroke":"ink/18","strokeWidth":2,"enter":{"type":"draw","duration":0.9}}},
+{"id":"line","type":"text","role":"display","text":"Every month,\nthe same *mess*.","x":140,"y":"50%","anchor":"l","size":150,"enter":{"type":"mask-rise","stagger":0.12},"emphasis":{"mark":"strike","markAt":"vo:mess+0.3"}}],
+"voiceover":{"text":"Every month, the same mess.","offset":0.4},"sfx":[{"at":0.2,"type":"slide","gain":-6},{"at":"vo:mess+0.4","type":"impact","gain":-8}],"energy":0.25}
+```

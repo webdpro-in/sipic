@@ -1,0 +1,30 @@
+# On the server:  docker compose -f cloud/compose.yml up -d --build
+name: sipic
+services:
+  app:
+    build: { context: .., dockerfile: cloud/Dockerfile }
+    image: sipic
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW, SETUID, SETGID, SETPCAP, CHOWN, DAC_OVERRIDE, KILL]
+    shm_size: 1gb
+    environment: { SIPIC_URL: "https://${SIPIC_DOMAIN:?set SIPIC_DOMAIN}", SIPIC_BROWSER: browser, SIPIC_SIGNUP: "${SIPIC_SIGNUP:-invite}", SIPIC_FILMS_PER_MONTH: "${SIPIC_FILMS_PER_MONTH:-10}", SIPIC_CONTACT: "${SIPIC_CONTACT:-}" }
+    volumes: ["data:/data"]
+    depends_on: [browser]
+    healthcheck: { test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"], interval: 30s, timeout: 5s, start_period: 20s }
+  browser:
+    image: sipic
+    pull_policy: never
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW, SETUID, SETGID, SETPCAP, KILL]
+    mem_limit: 2g
+    command: ["node", "cloud/browser.ts"]
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { SIPIC_DOMAIN: "${SIPIC_DOMAIN}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [app]
+volumes: { data: {}, caddy: {} }

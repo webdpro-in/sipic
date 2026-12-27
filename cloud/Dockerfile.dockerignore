@@ -1,0 +1,15 @@
+*
+!package.json
+!package-lock.json
+!app
+!asset-engine
+!cloud
+!installation
+!mcp-server
+!renderer
+!video-analysis
+!voice-engine
+voice-engine/models
+video-analysis/bin
+**/.DS_Store
+**/__pycache__
