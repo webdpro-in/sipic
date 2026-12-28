@@ -88,7 +88,7 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string;
     case 'cursor': body = <CursorLayer l={l} t={t} />; break;
     case 'chart': body = <ChartLayer l={l} t={t} />; break;
     case 'shader': body = <ShaderLayer l={l} t={t} w={lw} h={lh} />; break;
-    case 'three': body = <ThreeLayer l={l} t={t} w={lw} h={lh} />; break;
+    case 'three': body = <ThreeLayer l={l} t={t} w={lw} h={lh} tag={tag} />; break;
     case 'group': body = l.children.map((ch: any) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} room={!!l.space} dim={frosty ? op * f.opacity * dim : 1} />); break;
     case 'cloner': body = <ClonerLayer l={l} t={t} end={end} tag={tag} />; break;
   }

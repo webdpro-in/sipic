@@ -111,12 +111,12 @@ const kinds: Record<string, () => Promise<any>> = {
     });
   },
   async compare() {
-    const { compareFilms, filmKey, PASS, ROUNDS } = await import('./match.ts'), out = st.at(slug, 'analysis', 'film'), file = st.at(slug, A.file), rf = st.at(slug, 'analysis', 'measurements.json');
+    const { compareFilms, filmKey, PASS, ROUNDS, wantedLength } = await import('./match.ts'), out = st.at(slug, 'analysis', 'film'), file = st.at(slug, A.file), rf = st.at(slug, 'analysis', 'measurements.json');
     if (!st.readJson<any>(rf)?.beats?.[0]?.finish) await kinds.analyze(); // measured before beats or their look were
     const p = st.load(slug), cut = A.cut ?? p.cut, ref = st.readJson<any>(rf)!;
     fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out, { recursive: true }); await measure(file, out, (q) => on(q * 0.85, 'Measuring this film'));
     const mine = st.readJson<any>(path.join(out, 'measurements.json'))!; on(0.9, 'Comparing beat by beat');
-    const c = st.film(p, cut), rep = compareFilms(ref, mine, c.film, { effects: p.reference!.profile?.effects, leftOut: p.beatPlan?.left_out });
+    const c = st.film(p, cut), rep = compareFilms(ref, mine, c.film, { effects: p.reference!.profile?.effects, leftOut: p.beatPlan?.left_out, seconds: wantedLength(p.targetDuration, ref.beats.reduce((x: number, b: any) => x + b.length, 0)) });
     const fr = (d: string, k: number) => path.join(d, 'frames', `f${String(k).padStart(6, '0')}.jpg`), rd = st.at(slug, 'analysis'), sheets: string[] = [], cells: { file: string; label: string }[] = [];
     for (const b of rep.beats) { const a = ref.beats.find((x: any) => x.n === b.ref), m = b.film && mine.beats.find((x: any) => x.n === b.film); cells.push({ file: fr(rd, a.key), label: `reference ${a.n}  ${a.start.toFixed(1)}s  ${a.length.toFixed(1)}s` }, { file: m ? fr(out, m.key) : fr(rd, a.key), label: m ? `film ${m.n}  ${m.start.toFixed(1)}s  ${m.length.toFixed(1)}s  = ${Math.round(b.score * 100)}%` : 'film: NOTHING ANSWERS THIS BEAT' }); }
     const ok = cells.filter((x) => fs.existsSync(x.file)); for (let i = 0; i < ok.length; i += 20) { const f = path.join(out, `pairs-${i / 20 + 1}.jpg`); await sheet(ok.slice(i, i + 20), f, { cols: 4 }); sheets.push(rel(f)); }
@@ -136,6 +136,7 @@ async function gate() {
   if (m.score < PASS) return { blocked: true, score: m.score, notes: m.diffs.map((d: any) => ({ level: 'error', where: d.where, message: `${d.what} ${d.fix}` })), message: `The final render was not started: the film matches the reference ${m.score}%, and ${PASS}% is needed. Fix the differences below (round ${m.round} of 3 is done), or tell the user the score and ask if they accept it. Only if they say yes, call render_final_video with accept_score true.` };
 }
 async function render(quality: 'preview' | 'final') {
+  { const c = st.film(st.load(slug), A.cut); if (c.film.audio?.voice?.provider !== 'none' && c.film.scenes.some((s) => s.voiceover?.text?.trim() && !c.voice[s.id])) await kinds.voice(); } // a written line is always recorded
   if (quality === 'final') { const stop = await gate(); if (stop) return stop; }
   return exclusive(async () => {
     const pl = await import('../renderer/pipeline.ts'), qa = await import('./qa.ts'), au = await import('./audio.ts'), p = st.load(slug), cut = A.cut ?? p.cut, t0 = Date.now(), s = await pl.session(p, cut, (m) => on(0.02, m));

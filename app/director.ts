@@ -4,9 +4,9 @@ import { contrast, deltaE, parseColor, type RGB } from './images.ts';
 import type { FilmT, ThemeT } from './schema.ts';
 import { walk } from './schema.ts';
 import type { Project } from './store.ts';
-import { copied, planDrift } from './match.ts';
+import { copied, LONGEST, planDrift, SHORTEST } from './match.ts';
 
-export type Note = { level: 'error' | 'warning' | 'advice'; where: string; message: string };
+export type Note = { /** Stops the finished film, not the work on it. */ final?: boolean; level: 'error' | 'warning' | 'advice'; where: string; message: string };
 const HYPE = /\b(revolutionary|game[- ]chang\w+|cutting[- ]edge|world[- ]class|next[- ]level|seamless(ly)?|unleash|supercharge|unlock the power|best[- ]in[- ]class|state[- ]of[- ]the[- ]art|disrupt\w*|effortless(ly)?|elevate your|one[- ]stop|the future of|like never before|say goodbye to|transform your|empower\w*)\b/gi;
 export const words = (s: string) => s.replace(/\[pause[^\]]*\]/gi, ' ').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 /** Everything the user actually supplied about the product, as one searchable text. */
@@ -43,13 +43,21 @@ export function themeNotes(p: Project, t: ThemeT): Note[] {
   return n;
 }
 export const QUIET_WORDS = 20;
-/** The voice follows the reference: a music-led one gets a handful of spoken words at most, unless the user asked for narration. */
-export function voiceNotes(p: Project, spoken: string, voice: any, where: string): Note[] {
-  const lead = p.reference?.lead, w = words(spoken);
-  if (voice?.asked) return w ? [] : [{ level: 'warning', where, message: 'The user asked for narration, but no scene has a voiceover.' }];
-  if (lead === 'music' || lead === 'silent') return w > QUIET_WORDS ? [{ level: 'error', where, message: `The reference is led by ${lead === 'music' ? 'music' : 'pictures alone'}, so keep the spoken words to ${QUIET_WORDS} or fewer (there are ${w}), or none at all. Only if the user asked for narration, set audio.voice.asked to true.` }] : [];
-  if (lead === 'voice' && !w && voice?.provider !== 'none') return [{ level: 'warning', where, message: 'The reference is led by a narrator, but this film has none. Write a voiceover and run generate_voiceover, unless the user wants no voice (audio.voice.provider "none").' }];
+/** Every film speaks. A music-led reference gets a few short lines, unless the user asked for narration; only the user can ask for no voice. */
+export function voiceNotes(p: Project, spoken: string, voice: any, where: string, seconds = 0): Note[] {
+  const lead = p.reference?.lead, w = words(spoken), few = Math.max(QUIET_WORDS, Math.round(seconds));
+  if (voice?.provider === 'none') return [];
+  if (!w) return [{ level: 'error', final: true, where, message: `This film has no voice, and every film gets one. Write a voiceover${lead === 'music' || lead === 'silent' ? ` of up to ${few} words, because the reference is led by ${lead === 'music' ? 'music' : 'pictures'}` : ''}, then run generate_voiceover. Only if the user said they want no voice, set audio.voice.provider to "none".` }];
+  if (voice?.asked) return [];
+  if (lead === 'music' || lead === 'silent') return w > few ? [{ level: 'error', where, message: `The reference is led by ${lead === 'music' ? 'music' : 'pictures alone'}, so keep the spoken words to ${few} or fewer (there are ${w}). Only if the user asked for narration, set audio.voice.asked to true.` }] : [];
   return [];
+}
+/** 40 to 60 seconds, or what the user asked for. A cut made from another one keeps the length it was given. */
+export function lengthNotes(p: Project, f: FilmT, from?: string): Note[] {
+  const t = f.scenes.reduce((x, s) => x + s.duration, 0), ask = p.targetDuration; if (from || !f.scenes.length) return [];
+  if (ask) return Math.abs(t - ask) > Math.max(2, ask * 0.15) ? [{ level: 'warning', where: 'film', message: `Runs ${t.toFixed(1)}s; the user asked for ${ask}s.` }] : [];
+  if (t < SHORTEST - 0.5) return [{ level: 'error', final: true, where: 'film', message: `Runs ${t.toFixed(1)}s, and a film runs ${SHORTEST} to ${LONGEST}s. Add beats: one for each further feature, a closer look, a result. Do not stretch the ones there are. Only if the user named a shorter length, pass it as seconds to create_motion_graphics.` }];
+  return t > LONGEST + 5 ? [{ level: 'warning', where: 'film', message: `Runs ${t.toFixed(1)}s; ${LONGEST}s is the most, unless the user asked for longer. Drop the weakest beat.` }] : [];
 }
 export function filmNotes(p: Project, f: FilmT): Note[] {
   const n: Note[] = [], enter: Record<string, number> = {}, tr: Record<string, number> = {}; let animated = 0;
@@ -72,13 +80,12 @@ export function filmNotes(p: Project, f: FilmT): Note[] {
       if (l.type === 'chart' && !l.illustrative) n.push({ level: 'warning', where: w, message: 'Chart values must come from product material. If they only illustrate an idea, set illustrative: true and do not caption them as results.' });
     });
     if (text > 9 + s.duration * 3.2) n.push({ level: 'warning', where: `scene ${s.id}`, message: `${text} words on screen in ${s.duration}s cannot be read. Cut words or split the scene.` });
-    if (s.voiceover?.text && !s.sfx?.length) n.push({ level: 'advice', where: `scene ${s.id}`, message: 'No sound cues in this scene.' });
   }
   const top = Object.entries(enter).sort((a, b) => b[1] - a[1])[0];
   if (top && animated >= 10 && top[1] / animated > 0.6) n.push({ level: 'advice', where: 'film', message: `${Math.round((100 * top[1]) / animated)}% of entrances are "${top[0]}". Vary the idea, not just the timing, or the film will read as a template.` });
   const T = Object.entries(tr).sort((a, b) => b[1] - a[1])[0];
   if (T && f.scenes.length >= 6 && T[1] / (f.scenes.length - 1) > 0.7) n.push({ level: 'advice', where: 'film', message: `Nearly every scene arrives with "${T[0]}". Use cuts for rhythm and save the transition for changes of subject.` });
-  n.push(...voiceNotes(p, f.scenes.map((s) => s.voiceover?.text ?? '').join(' '), f.audio?.voice, 'film'));
+  n.push(...voiceNotes(p, f.scenes.map((s) => s.voiceover?.text ?? '').join(' '), f.audio?.voice, 'film', f.scenes.reduce((t, s) => t + s.duration, 0)));
   const own = p.reference?.words ?? [], names = p.reference?.names ?? [];
   if (own.length) for (const s of f.scenes) walk(s.layers, (l) => { for (const t of [l.type === 'text' ? l.text : '', ...(l.swap ?? []).map((x: any) => x.text)]) { const c = t && copied(t, own, names); if (c) n.push({ level: 'error', where: `scene ${s.id}, layer ${l.id}`, message: `"${c}" comes from the reference. Write new words for this product.` }); } });
   if (p.beatPlan?.rows && f.scenes.length > 1) for (const m of planDrift(p.beatPlan.rows, f)) n.push({ level: 'warning', where: 'beat plan', message: `${m[0].toUpperCase()}${m.slice(1)}.` });

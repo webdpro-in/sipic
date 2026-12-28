@@ -12,12 +12,12 @@ function zip(files: [string, Buffer][]) {
   }
   const d = Buffer.concat(dir), e = Buffer.alloc(22); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 8); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(d.length, 12); e.writeUInt32LE(at, 16); return Buffer.concat([...parts, d, e]);
 }
-/** SKILL.md and its guides, main file first. */
-export const skillFiles = (): [string, Buffer][] => { const d = path.join(ROOT, 'cloud/skill'); return ['SKILL.md', ...fs.readdirSync(path.join(d, 'guides')).filter((f) => f.endsWith('.md')).sort().map((f) => `guides/${f}`)].map((f) => [f, fs.readFileSync(path.join(d, f))]); };
+/** SKILL.md first, then the rules, the guides and the format library. */
+export const skillFiles = (): [string, Buffer][] => { const d = path.join(ROOT, 'cloud/skill'), md = (sub: string) => fs.readdirSync(path.join(d, sub)).filter((f) => f.endsWith('.md')).sort().map((f) => `${sub}/${f}`); return ['SKILL.md', 'rules.md', ...md('guides'), ...md('formats')].map((n) => [n, fs.readFileSync(path.join(d, n))]); };
 const j = (x: any) => Buffer.from(`${JSON.stringify(x, null, 2)}\n`), made = new Map<string, Buffer>();
 export function pluginZip(base: string) {
   if (!made.has(base)) made.set(base, zip([
-    ['.claude-plugin/plugin.json', j({ name: 'sipic', displayName: 'Sipic', version: '2.0.0', description: 'Type /sipic with a video you like and your product, and get back a finished motion graphics video.', author: { name: 'Sipic' }, homepage: base, privacyPolicyUrl: `${base}/privacy` })],
+    ['.claude-plugin/plugin.json', j({ name: 'sipic', displayName: 'Sipic', version: '2.1.0', description: 'Type /sipic with a video you like and your product, and get back a finished motion graphics video.', author: { name: 'Sipic' }, homepage: base, privacyPolicyUrl: `${base}/privacy` })],
     ['.mcp.json', j({ mcpServers: { sipic: { type: 'http', url: `${base}/mcp` } } })],
     ...skillFiles().map(([n, b]): [string, Buffer] => [`skills/sipic/${n}`, b])]));
   return made.get(base)!;

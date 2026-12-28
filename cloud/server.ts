@@ -13,7 +13,7 @@ import { KINDS, UserError, checkUrl, kindOf } from '../app/security.ts';
 import * as st from '../app/store.ts';
 import { importAsset, setReference } from '../app/studio.ts';
 import { createServer } from '../mcp-server/server.ts';
-import { DATA, GUESTS, all, checkPassword, db, hash, hashPassword, idleGuests, isGuest, newGuest, newSession, now, one, run, sessionUser, signed, sweep, workspace, type User } from './db.ts';
+import { DATA, GUESTS, all, checkPassword, db, hash, hashPassword, idleGuests, isGuest, newGuest, newSession, now, one, run, sessionUser, signed, sweep, workspace, type User, newKey, keysOf, dropKey, KEYS_EACH } from './db.ts';
 import { approve, connections, provider } from './oauth.ts';
 import * as page from './pages.ts';
 import { pluginZip } from './plugin.ts';
@@ -31,7 +31,7 @@ const app = express(); app.disable('x-powered-by'); app.set('trust proxy', Numbe
 const csp = (extra = '') => `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; form-action 'self'${extra}; frame-ancestors 'none'; base-uri 'none'`;
 app.use((q, r, next) => {
   r.set({ 'content-security-policy': csp(), 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'permissions-policy': 'camera=(), microphone=(), geolocation=()', ...(SECURE ? { 'strict-transport-security': 'max-age=31536000' } : {}) });
-  if (q.path === '/authorize') r.set({ 'content-security-policy': csp(' https://claude.ai https://claude.com http://localhost:* http://127.0.0.1:*'), 'referrer-policy': 'same-origin' });
+  if (q.path === '/authorize') r.set({ 'content-security-policy': csp(' https://claude.ai https://claude.com https://chatgpt.com https://vscode.dev https://insiders.vscode.dev https://www.cursor.com cursor: http://localhost:* http://127.0.0.1:*'), 'referrer-policy': 'same-origin' });
   next();
 });
 /** Forms and page actions must come from our own pages. A browser may hide the origin as "null"; then its own same-origin mark decides, which a page cannot fake. */
@@ -43,7 +43,7 @@ const signIn = (r: Response, u: string, next: string) => { r.cookie(COOKIE, newS
 
 /* ---------- public pages ---------- */
 const html = (f: (q: Request) => string) => (q: Request, r: Response) => { r.set('cache-control', 'no-cache').send(f(q)); };
-app.get('/', html((q) => page.home(BASE, me(q))));  app.get('/privacy', html((q) => page.privacy(me(q), LIMIT))); app.get('/terms', html((q) => page.terms(me(q))));
+app.get('/', html((q) => page.home(BASE, me(q))));  app.get('/privacy', html((q) => page.privacy(me(q), LIMIT))); app.get('/terms', html((q) => page.terms(me(q)))); app.get('/service', html((q) => page.service(BASE, me(q))));
 const TICKET = SECURE ? '__Host-sipic-buy' : 'sipic-buy', held = (q: Request) => new RegExp(`(?:^|;\\s*)${TICKET}=([\\w-]+\\.[\\w-]+)`).exec(q.headers.cookie ?? '')?.[1];
 const hold = (r: Response, t: string) => r.cookie(TICKET, t, { httpOnly: true, secure: SECURE, sameSite: 'lax', path: '/', maxAge: 365 * 864e5 });
 app.get('/connect', limiter(120, 10), async (q, r) => {
@@ -124,6 +124,7 @@ app.post('/mcp', requireBearerAuth({ verifier: auth, resourceMetadataUrl: meta, 
   const u = one<User>('SELECT * FROM users WHERE id=?', (q as any).auth.extra.user); if (!u) return void r.status(401).end();
   await as(u, async () => { const s = createServer({ tools: TOOLS, instructions: cloudInstructions, clean: publish(BASE, u.id), website: BASE }), t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true }); r.on('close', () => { void t.close(); void s.close(); }); await s.connect(t as any); await t.handleRequest(q as any, r, q.body); });
 });
+app.get('/mcp', (q, r, next) => { if (/text\/html/.test(q.headers.accept ?? '')) r.redirect(303, '/service'); else next(); }); // someone opened the address in a browser
 app.all('/mcp', (_q, r) => void r.status(405).set('allow', 'POST').json({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Use POST' } }));
 
 /* ---------- finished files, by signed link ---------- */
@@ -141,7 +142,14 @@ const need = (q: Request, r: Response, next: NextFunction) => { const u = me(q);
 const view = (u: User, slug: string) => { const p = st.load(slug), js = jobs.jobs(slug).slice(0, 5); return { slug, name: p.name, updated: p.updated, reference: p.reference && { name: p.reference.name, ready: p.reference.analysed }, scenes: p.cuts[p.cut]?.film.scenes.length ?? 0, assets: p.assets.map((a) => ({ id: a.id, kind: a.kind, name: a.name })), docs: (p.product?.documents ?? []).map((d: any) => d.name),
   job: js.filter((j) => j.state === 'running' || j.state === 'queued').map((j) => ({ kind: j.kind, step: j.step, progress: j.progress }))[0], films: [...new Map(p.renders.filter((x) => x.verified && fs.existsSync(st.at(slug, x.file))).map((x) => [x.file, x])).values()].sort((a, b) => b.created.localeCompare(a.created)).slice(0, 12).map((x) => ({ url: link(BASE, u.id, slug, x.file), subs: (x.subtitles ?? []).filter((s: string) => s.endsWith('.srt')).map((s: string) => link(BASE, u.id, slug, s))[0], quality: x.quality, cut: x.cut, version: x.version, seconds: x.seconds, w: x.format.width, h: x.format.height, mb: x.bytes / 1e6, created: x.created })) }; };
 app.get(['/studio', '/studio/:slug'], (q, r, next) => { if (!GUESTS || !q.query.key) return next(); const u = doorOpen(q.query.key); if (!u || !one('SELECT 1 FROM users WHERE id=?', u)) return void r.status(403).send(page.message('This link has expired', 'Ask Claude for a new one.')); signIn(r, u, q.path); });
-app.get('/studio', need, (q: any, r) => as(q.me, () => { const l = st.list().map((p) => view(q.me, p.slug)); r.send(page.studio(q.me, l, { films: filmsUsed(q.me.id), max: allowed(q.me), gb: sizeOf(workspace(q.me.id)) / 1e9, maxGb: LIMIT.gb, connections: connections(q.me.id) })); }));
+const keyPage = (r: Response, u: User | undefined, x: { made?: string; error?: string } = {}) => r.set('cache-control', 'no-store').status(x.error ? 400 : 200).send(page.keys(BASE, u, u ? keysOf(u.id) : [], { ...x, max: KEYS_EACH, films: u ? filmsUsed(u.id) : 0, allowed: u ? allowed(u) : LIMIT.films, gb: LIMIT.gb }));
+app.get('/keys', limiter(120, 10), (q, r) => { const u = me(q); if (!u && !GUESTS) return void r.redirect(303, '/signin?next=/keys'); keyPage(r, u); });
+app.post('/keys', form, own, (q, r, next) => (GUESTS && !me(q) ? guestLimit(q, r, next) : next()), async (q, r) => {
+  let u = me(q); if (!u && !GUESTS) return void r.redirect(303, '/signin?next=/keys');
+  if (!u) { const id = await newGuest(); r.cookie(COOKIE, newSession(id), { httpOnly: true, secure: SECURE, sameSite: 'lax', path: '/', maxAge: 30 * 864e5 }); u = one<User>('SELECT * FROM users WHERE id=?', id)!; }
+  const made = newKey(u.id, String(q.body?.name ?? '')); keyPage(r, u, made ? { made } : { error: `You can have ${KEYS_EACH} keys. Delete one you do not use.` });
+});
+app.get('/studio', need, (q: any, r) => as(q.me, () => { const l = st.list().map((p) => view(q.me, p.slug)); r.send(page.studio(q.me, l, { films: filmsUsed(q.me.id), max: allowed(q.me), gb: sizeOf(workspace(q.me.id)) / 1e9, maxGb: LIMIT.gb, connections: connections(q.me.id), keys: keysOf(q.me.id).length })); }));
 app.get('/studio/:slug', need, (q: any, r) => as(q.me, () => { try { r.send(page.project(q.me, view(q.me, q.params.slug), Object.values(KINDS).flat())); } catch { r.status(404).send(page.message('Project not found', 'It may have been deleted.', q.me)); } }));
 const api = (f: (q: any, r: Response) => any) => [need, own, async (q: any, r: Response) => { try { r.json((await as(q.me, () => f(q, r))) ?? { ok: true }); } catch (e: any) { if (!(e instanceof UserError)) console.error(e); if (!r.headersSent) r.status(400).json({ error: e instanceof UserError ? publish(BASE, q.me.id)(e.message) : 'That did not work. Try again.' }); } }];
 app.get('/api/p/:slug', ...api((q) => view(q.me, q.params.slug)));
@@ -158,6 +166,7 @@ app.post('/api/p/:slug/upload', ...api(async (q) => {
 const stopJobs = (slug: string) => jobs.jobs(slug).forEach((j) => jobs.cancel(slug, j.id));
 app.delete('/api/p/:slug', ...api((q) => { const d = st.dirOf(q.params.slug); st.load(q.params.slug); stopJobs(q.params.slug); fs.rmSync(d, { recursive: true, force: true }); }));
 app.delete('/api/connection/:id', ...api((q) => { run('DELETE FROM tokens WHERE grp=? AND user=?', q.params.id, q.me.id); }));
+app.delete('/api/key/:id', ...api((q) => { if (!dropKey(q.me.id, q.params.id)) throw new UserError('That key is already gone.'); }));
 app.delete('/api/account', express.json({ limit: '2kb' }), ...api(async (q, r) => { if (!isGuest(q.me) && !(await checkPassword(q.me.email, String(q.body?.password ?? '')))) throw new UserError('That password is not right'); st.list().forEach((p) => stopJobs(p.slug)); run('DELETE FROM users WHERE id=?', q.me.id); run('DELETE FROM usage WHERE user=?', q.me.id); fs.rmSync(workspace(q.me.id), { recursive: true, force: true }); r.clearCookie(COOKIE, { path: '/', secure: SECURE, httpOnly: true, sameSite: 'lax' }); }));
 
 app.use((q, r) => void r.status(404).send(page.message('Page not found', 'Check the address, or start from the home page.', me(q))));

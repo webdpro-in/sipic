@@ -7,8 +7,8 @@ const call = async (n: string, a: any = {}) => { const r: any = await tools.find
 const T = (id: string, text: string, x: any, y: any, size: number, o: any = {}) => ({ id, type: 'text', role: 'display', text, x, y, size, ...o }), S = (id: string, layers: any[], o: any = {}) => ({ id, title: id, purpose: 'test', duration: 2, background: 'background', layers, ...o });
 const good = [S('one', [T('a', 'Hello there', 80, 120, 90), { id: 'r', type: 'shape', kind: 'rect', x: 80, y: 340, w: 300, h: 40, fill: 'accent', enter: { type: 'wipe-right' }, keys: { x: [[0, 0], [2, 200, 'linear']] } }]), S('two', [T('b', 'Second scene', 80, 120, 90, { swap: [{ at: 1, text: 'Changed' }] })], { background: 'accent', transition: { type: 'push', direction: 'left', duration: 0.5 } }), S('three', [T('c', 'The end', 80, 120, 90), { id: 'q', type: 'shape', kind: 'ellipse', w: 60, h: 60, anchor: 'c', fill: 'accent', follow: { d: 'M100 400C300 400 300 300 700 300', duration: 1.8 } }], { background: 'ink', layers: undefined })];
 good[2].layers = [T('c', 'The end', 80, 120, 90, { color: 'background' }), { id: 'q', type: 'shape', kind: 'ellipse', w: 60, h: 60, anchor: 'c', fill: 'accent', follow: { d: 'M100 400C300 400 300 300 700 300', duration: 1.8 } }];
-st.create('Mini', { objective: 'test' } as any);
-await st.update('mini', (p) => { p.cuts[p.cut] = { film: { format: { width: 960, height: 540, fps: 30 }, theme: THEME, scenes: [], audio: { music: { mood: 'confident', bpm: 120 } } } as any, voice: {}, label: 'Main' }; });
+st.create('Mini', { objective: 'test', targetDuration: 6 } as any);
+await st.update('mini', (p) => { p.cuts[p.cut] = { film: { format: { width: 960, height: 540, fps: 30 }, theme: THEME, scenes: [], audio: { voice: { provider: 'none' }, music: { mood: 'confident', bpm: 120 } } } as any, voice: {}, label: 'Main' }; });
 after(() => { for (const j of jobs.jobs('mini')) if (j.state === 'running') jobs.cancel('mini', j.id); });
 
 test('the layout check catches clipped, overlapping, hidden and unreadable text', async () => {

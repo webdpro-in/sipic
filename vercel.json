@@ -13,7 +13,7 @@
       }
     },
     {
-      "src": "^/((?:connect|signin|signup|signout|reset|studio|authorize|token|register|revoke|mcp|api|v|\\.well-known/oauth-[^/]+|healthz|buy|bought|get|sipic-plugin\\.zip)(?:/.*)?)$",
+      "src": "^/((?:connect|signin|signup|signout|reset|studio|authorize|token|register|revoke|mcp|api|v|\\.well-known/oauth-[^/]+|healthz|keys|buy|bought|get|sipic-plugin\\.zip)(?:/.*)?)$",
       "dest": "https://drapery-prescribe-subtly.ngrok-free.dev/$1",
       "transforms": [
         {
@@ -39,7 +39,7 @@
       "handle": "filesystem"
     },
     {
-      "src": "^/(privacy|terms)/?$",
+      "src": "^/(privacy|terms|service)/?$",
       "dest": "/$1.html"
     },
     {

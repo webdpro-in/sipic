@@ -14,7 +14,7 @@ The hosted version is the same studio with accounts, web pages and an address Cl
 
 ## Put the public pages on Vercel
 
-`vercel.json` builds only the home, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and leave Root Directory empty, which means the main folder. Choosing `app` or `cloud` gives the same site, because each has its own copy of the settings; change all three `vercel.json` files together. Accounts, the Claude connection and film making need the full service below. The site passes those addresses on to it, so people only ever see one address: `dest` in the three `vercel.json` files says where the service is.
+`vercel.json` builds only the home, service, privacy and terms pages, with `cloud/static.ts`. Import the GitHub repository in Vercel and leave Root Directory empty, which means the main folder. Choosing `app` or `cloud` gives the same site, because each has its own copy of the settings; change all three `vercel.json` files together. Accounts, the Claude connection and film making need the full service below. The site passes those addresses on to it, so people only ever see one address: `dest` in the three `vercel.json` files says where the service is.
 
 ## Run the full service on your own computer
 
@@ -28,6 +28,15 @@ cloud/home.sh stop
 ```
 
 With `none`, everyone who connects gets a private space of their own, and anyone who knows the address can use this computer to make films, within the limits below. Set the same value in the three `vercel.json` build commands, so the public pages say the same. The service runs in closed containers and listens on this computer only; ngrok brings visitors to it. Put the ngrok address in `dest` once, it stays the same. The free ngrok plan has a monthly data limit, so move to a server when more people use it.
+
+## Sipic as an MCP service
+
+The full service is one hosted MCP address, `https://your-domain/mcp` (Streamable HTTP). The page `/service` explains it to visitors, with the settings for each AI app.
+
+- **With Allow:** Claude, ChatGPT, VS Code, Cursor and programs on the person's own computer can sign in. `knownApp` in `cloud/oauth.ts` lists where a sign-in may return to. An app that is not in the list uses a key.
+- **With an access key:** for code and every other app. People make one at `/keys` and send it as `Authorization: Bearer <key>`. A key is shown once, only its hash is stored, and each space can have five. The page shows when a key was last used and how many requests it made. Deleting it stops it at once.
+
+Keys open the same private space, with the same limits, as a connection made with Allow. Without sign-in, making a first key also makes a new space; one address can do that 12 times an hour.
 
 ## Ask for a payment before the download
 

@@ -6,7 +6,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { SVGLoader } from 'three/examples/jsm/loaders/SVGLoader.js';
-import { clamp, color, hash, key, key3, useFilm } from './ctx.tsx';
+import { MeshSurfaceSampler } from 'three/examples/jsm/math/MeshSurfaceSampler.js';
+import { clamp, color, fontCss, hash, key, key3, role, useFilm } from './ctx.tsx';
 import { LOOKS, MODELS } from '../kit.ts';
 
 const PRESETS: Record<string, string> = {
@@ -123,6 +124,14 @@ function geometry(o: any): THREE.BufferGeometry {
     case 'icosahedron': return new THREE.IcosahedronGeometry(s[0] ?? 0.6, s[1] ?? 0);
     // Turned on a lathe from [radius, height, corner radius?] points: cups, bottles, lamps, dials. Corners are rounded so they catch light.
     case 'lathe': { const v: THREE.Vector2[] = []; pts.forEach((p, i) => { const a = pts[i - 1], b = pts[i + 1], r = p[2] ?? s[0] ?? 0.04; if (!a || !b || r <= 0) { v.push(new THREE.Vector2(Math.max(0, p[0]), p[1])); return; } const P = new THREE.Vector2(p[0], p[1]), A = new THREE.Vector2(a[0], a[1]).sub(P), B = new THREE.Vector2(b[0], b[1]).sub(P), q = Math.min(r, A.length() * 0.49, B.length() * 0.49); A.setLength(q); B.setLength(q); for (let k = 0; k <= 8; k++) { const t = k / 8, x = P.clone().add(A.clone().multiplyScalar((1 - t) ** 2)).add(B.clone().multiplyScalar(t * t)); x.x = Math.max(0, x.x); v.push(x); } }); return new THREE.LatheGeometry(v, 160); }
+    // A smooth body through cross-sections along x: shoes, cars, mice, boats. points: [x, bottom, top, half width, squareness: 2 round, 5 boxy]
+    case 'loft': {
+      const N = 72, K = 64, v: number[] = [], uv: number[] = [], ix: number[] = [], cr = (a: number, b: number, c: number, d: number, u: number) => 0.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u ** 3), at = (u: number) => { const q = Math.min(pts.length - 1.0001, u * (pts.length - 1)), i = Math.floor(q), f = q - i, P = (k: number) => pts[Math.min(pts.length - 1, Math.max(0, k))]; return [0, 1, 2, 3, 4].map((k) => cr(P(i - 1)[k] ?? 2.6, P(i)[k] ?? 2.6, P(i + 1)[k] ?? 2.6, P(i + 2)[k] ?? 2.6, f)); };
+      // Both ends close with a rounded cap.
+      const rows: number[][] = [], round = 7; for (let i = 0; i < round; i++) { const a = (i / round) * Math.PI / 2, r = at(0), h = (r[2] - r[1]) / 2, m = (r[2] + r[1]) / 2, k = Math.sin(a); rows.push([r[0] - Math.min(h, r[3]) * (s[0] ?? 0.6) * Math.cos(a), m - h * k, m + h * k, r[3] * k, r[4]]); } for (let i = 0; i <= N; i++) rows.push(at(i / N)); for (let i = round - 1; i >= 0; i--) { const a = (i / round) * Math.PI / 2, r = at(1), h = (r[2] - r[1]) / 2, m = (r[2] + r[1]) / 2, k = Math.sin(a); rows.push([r[0] + Math.min(h, r[3]) * (s[0] ?? 0.6) * Math.cos(a), m - h * k, m + h * k, r[3] * k, r[4]]); }
+      rows.forEach((r, i) => { for (let j = 0; j <= K; j++) { const a = (j / K) * Math.PI * 2, c = Math.cos(a), n = Math.sin(a), e = 2 / Math.max(1, r[4]); v.push(r[0], (r[1] + r[2]) / 2 + ((r[2] - r[1]) / 2) * Math.sign(n) * Math.abs(n) ** e, r[3] * Math.sign(c) * Math.abs(c) ** e); uv.push(i / (rows.length - 1) * 2, j / K); if (i < rows.length - 1 && j < K) { const p = i * (K + 1) + j; ix.push(p, p + 1, p + K + 1, p + 1, p + K + 2, p + K + 1); } } });
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals(); const q = g.attributes.normal, w = K + 1; for (let i = 0; i < rows.length; i++) { const a = i * w, b = a + K, n = new THREE.Vector3(q.getX(a) + q.getX(b), q.getY(a) + q.getY(b), q.getZ(a) + q.getZ(b)).normalize(); q.setXYZ(a, n.x, n.y, n.z); q.setXYZ(b, n.x, n.y, n.z); } return g;
+    }
     // A round bar bent along points: handles, cables, wires, stems.
     case 'tube': return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2] ?? 0)), !!o.closed, 'catmullrom', 0.5), 200, s[0] ?? 0.05, 32, !!o.closed);
     case 'extrude': {
@@ -156,17 +165,19 @@ const KIND: Record<string, any> = {
   leather: { roughness: 0.62, grain: 'leather', bump: 1.6, sheen: 0.25, sheenRoughness: 0.5 }, fabric: { roughness: 0.95, grain: 'fabric', bump: 1.4, sheen: 0.8, sheenRoughness: 0.8 }, wood: { roughness: 0.55, grain: 'wood', bump: 0.4, tint: true }, ceramic: { roughness: 0.28, clearcoat: 0.8, clearcoatRoughness: 0.12 }, skin: { roughness: 0.55, sheen: 0.6, sheenRoughness: 0.4, clearcoat: 0.15 },
   water: { roughness: 0.02, metalness: 1, clearcoat: 1, clearcoatRoughness: 0.01 }, screen: { roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.02 }, glass: { roughness: 0.03, transmission: 1, thickness: 0.35, ior: 1.46 }, liquid: { roughness: 0.06, clearcoat: 1, clearcoatRoughness: 0.03 },
 };
+/** A colour that changes during the shot. */
+const tone = (m: any, t: number, theme: any, fb: string) => { let c = color(m.color ?? fb, theme); for (const [at, to, d] of m.recolor ?? []) { if (t < at) break; const p = clamp((t - at) / Math.max(1e-3, d ?? 0.35)), b = color(to, theme); c = p >= 1 || !/^#/.test(c) || !/^#/.test(b) ? b : `#${new THREE.Color(c).lerp(new THREE.Color(b), p * p * (3 - 2 * p)).getHexString()}`; } return c; };
 const Obj: React.FC<{ o: any; t: number; tx: Record<string, THREE.Texture> }> = ({ o, t, tx }) => {
   const { film: { theme } } = useFilm();
   const geo = useMemo(() => geometry(o), [JSON.stringify([o.geometry, o.size, o.d, o.points, o.closed])]);
-  const raw = o.material ?? {}, m = raw.swap ? { ...raw, texture: raw.swap.reduce((q: any, x: any) => (t >= x[0] ? x[1] : q), raw.texture ?? raw.swap[0][1]) } : raw, k = KIND[m.type] ?? KIND.standard, col = color(m.color ?? (m.texture ? '#ffffff' : 'accent'), theme), op = m.opacity ?? 1, rough = m.roughness ?? k.roughness, metal = m.metalness ?? k.metalness ?? 0;
+  const raw = o.material ?? {}, m = raw.swap ? { ...raw, texture: raw.swap.reduce((q: any, x: any) => (t >= x[0] ? x[1] : q), raw.texture ?? raw.swap[0][1]) } : raw, k = KIND[m.type] ?? KIND.standard, col = tone(m, t, theme, m.texture ? '#ffffff' : 'accent'), solid01 = o.solid ?? 1, op = m.opacity ?? 1, rough = m.roughness ?? k.roughness, metal = m.metalness ?? k.metalness ?? 0;
   const kind = m.grain ?? k.grain, rep = m.repeat ?? [2, 2], gr = useMemo(() => { if (!kind) return null; const x = grain(kind).clone(); x.repeat.set(rep[0], rep[1]); if (m.turn) { x.center.set(0.5, 0.5); x.rotation = (m.turn * Math.PI) / 180; } x.needsUpdate = true; return x; }, [kind, rep[0], rep[1], m.turn]);
   const lit = m.type === 'screen' && tx[m.texture], mat = m.type === 'flat' ? <meshBasicMaterial color={col} map={tx[m.texture]} transparent opacity={op} side={THREE.DoubleSide} depthWrite={!m.alpha} />
     : m.type === 'wire' ? <meshBasicMaterial color={col} wireframe transparent opacity={op} />
-    : <meshPhysicalMaterial onBeforeCompile={studioLight} color={lit ? '#000000' : col} emissiveMap={lit || null} map={lit ? null : tx[m.texture] ?? (k.tint ? gr : null)} roughness={rough} metalness={metal} envMapIntensity={(m.reflect ?? 1) * (metal > 0.5 || k.transmission ? 1 : 0.42)}
+    : <meshPhysicalMaterial key={solid01 < 1 ? 'forming' : 'whole'} alphaHash={solid01 < 1} onBeforeCompile={studioLight} color={lit ? '#000000' : col} emissiveMap={lit || null} map={lit ? null : tx[m.texture] ?? (k.tint ? gr : null)} roughness={rough} metalness={metal} envMapIntensity={(m.reflect ?? 1) * (metal > 0.5 || k.transmission ? 1 : 0.42)}
       clearcoat={m.clearcoat ?? k.clearcoat ?? 0} clearcoatRoughness={k.clearcoatRoughness ?? 0.1} sheen={m.sheen ?? k.sheen ?? 0} sheenRoughness={k.sheenRoughness ?? 0.5} sheenColor={col} anisotropy={k.anisotropy ?? 0} anisotropyRotation={((m.turn ?? 0) * Math.PI) / 180}
       transmission={m.transmission ?? k.transmission ?? 0} thickness={m.thickness ?? k.thickness ?? 0} ior={m.ior ?? k.ior ?? 1.5} attenuationColor={k.transmission ? col : '#ffffff'} attenuationDistance={k.transmission ? m.depth ?? 0.8 : Infinity}
-      bumpMap={gr} bumpScale={(m.bump ?? k.bump ?? 0)} roughnessMap={kind === 'brushed' ? gr : null} emissive={lit ? '#ffffff' : color(m.emissive, theme, '#000000')} emissiveIntensity={m.glow ?? (lit ? 0.86 : 1)} transparent={op < 1 || !!m.alpha} opacity={op} side={k.transmission ? THREE.FrontSide : THREE.DoubleSide} />;
+      bumpMap={gr} bumpScale={(m.bump ?? k.bump ?? 0)} roughnessMap={kind === 'brushed' ? gr : null} emissive={lit ? '#ffffff' : color(m.emissive, theme, '#000000')} emissiveIntensity={m.glow ?? (lit ? 0.86 : 1)} transparent={solid01 >= 1 && (op < 1 || !!m.alpha)} opacity={op * solid01} side={k.transmission ? THREE.FrontSide : THREE.DoubleSide} />;
   const [nx, ny, nz] = o.repeat?.count ?? [1, 1, 1], g = o.repeat?.gap ?? [0, 0, 0], st = o.repeat?.stagger ?? 0;
   const out = [];
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let q = 0; q < nz; q++) {
@@ -174,7 +185,7 @@ const Obj: React.FC<{ o: any; t: number; tx: Record<string, THREE.Texture> }> = 
     const place = (x: THREE.Object3D, now: number) => { const T = now - (i + j + q) * st, p = key3(o.position, T, [0, 0, 0]), r = key3(o.rotation, T, [0, 0, 0]), s = key3(o.scale, T, [1, 1, 1]); x.position.set(p[0] + (i - (nx - 1) / 2) * g[0], p[1] + (j - (ny - 1) / 2) * g[1], p[2] + (q - (nz - 1) / 2) * g[2]); x.rotation.set((r[0] * Math.PI) / 180, (r[1] * Math.PI) / 180, (r[2] * Math.PI) / 180); x.scale.set(Math.max(s[0], 1e-4), Math.max(s[1], 1e-4), Math.max(s[2], 1e-4)); };
     const solid = m.type !== 'flat' && m.type !== 'wire';
     if (o.scatter) return <Swarm geo={geo} s={o.scatter} at={o} part={o.part} cast={o.shadow ?? (solid && !k.transmission && op > 0.5)} receive={solid} t={t}>{mat}</Swarm>;
-    if (o.part) { const a = o.part; out.push(<mesh key="p" geometry={geo} position={a.at ?? [0, 0, 0]} rotation={(a.turn ?? [0, 0, 0]).map((d: number) => (d * Math.PI) / 180) as any} scale={a.grow ?? [1, 1, 1]} castShadow={a.shadow ?? (solid && !k.transmission)} receiveShadow={solid}>{mat}</mesh>); return <>{out}</>; }
+    if (o.part) { const a = o.part; if (solid01 <= 0) return null; out.push(<mesh key="p" geometry={geo} userData={o.move ? { place: o.move } : {}} position={a.at ?? [0, 0, 0]} rotation={(a.turn ?? [0, 0, 0]).map((d: number) => (d * Math.PI) / 180) as any} scale={a.grow ?? [1, 1, 1]} castShadow={a.shadow ?? (solid && !k.transmission)} receiveShadow={solid}>{mat}</mesh>); return <>{out}</>; }
     out.push(<mesh key={`${i}-${j}-${q}`} geometry={geo} userData={{ place }} castShadow={o.shadow ?? (solid && !k.transmission && op > 0.5)} receiveShadow={solid}>{mat}</mesh>);
   }
   return <>{out}</>;
@@ -195,13 +206,50 @@ const Swarm: React.FC<{ geo: THREE.BufferGeometry; s: any; at: any; part?: any; 
   };
   return <instancedMesh args={[geo, undefined as any, s.count]} userData={{ place }} frustumCulled={false} castShadow={cast} receiveShadow={receive}>{children}</instancedMesh>;
 };
-/** A ready-made object: its parts move together. */
+const keyed = (ks: any, t: number, fb: number) => (typeof ks === 'number' ? ks : ks ? key(ks, t, fb) : fb);
+/** Where every part goes when the object is taken apart. Parts without a place of their own spread upwards in the order they are stacked. */
+const apartAt = (parts: any[]) => { if (parts.some((p) => p.out)) return parts.map((p) => p.out ?? [0, 0, 0]); const y = parts.map((p) => (p.at?.[1] ?? 0) + (p.points && p.geometry === 'lathe' ? (p.points[0][1] + p.points[p.points.length - 1][1]) / 2 : 0)), levels = [...new Set(y.map((v) => Math.round(v * 8)))].sort((a, b) => a - b); return y.map((v) => [0, levels.indexOf(Math.round(v * 8)) * 0.45, 0]); };
+/** The object as thousands of grains that fly in and settle on its surface. */
+const Dust: React.FC<{ o: any; parts: any[]; col: (c: string) => string }> = ({ o, parts, col }) => {
+  const n = Math.round((o.dust?.count ?? 14000) * (software() ? 0.35 : 1)), size = o.dust?.size ?? 0.016, wide = o.dust?.spread ?? [7, 5, 4];
+  const kit = useMemo(() => {
+    const bits = parts.filter((p) => p.shadow !== false || p.material?.texture).map((p) => { const g = geometry(p), m = new THREE.Matrix4().compose(new THREE.Vector3(...V3(p.at ?? [0, 0, 0])), new THREE.Quaternion().setFromEuler(new THREE.Euler(...V3((p.turn ?? [0, 0, 0]).map((d: number) => (d * Math.PI) / 180)))), new THREE.Vector3(...V3(p.grow ?? [1, 1, 1]))); g.applyMatrix4(m); const e = new MeshSurfaceSampler(new THREE.Mesh(g)).build() as any, sum = e.distribution as Float32Array; return { e, area: sum[sum.length - 1], c: new THREE.Color(col(p.material?.color ?? '#ffffff')) }; }), total = bits.reduce((q, x) => q + x.area, 0);
+    const home = new Float32Array(n * 3), far = new Float32Array(n * 3), lag = new Float32Array(n), tint = new Float32Array(n * 3), v = new THREE.Vector3(); let i = 0, seed = 7; const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let q = Math.imul(seed ^ (seed >>> 15), 1 | seed); q = (q + Math.imul(q ^ (q >>> 7), 61 | q)) ^ q; return ((q ^ (q >>> 14)) >>> 0) / 4294967296; }, old = Math.random; Math.random = rnd;
+    try { bits.forEach((b, k) => { const want = k === bits.length - 1 ? n : Math.min(n, i + Math.round((n * b.area) / total)); b.e.setRandomGenerator?.(rnd); for (; i < want; i++) { b.e.sample(v); home.set([v.x, v.y, v.z], i * 3); const w = 0.82 + rnd() * 0.36; tint.set([b.c.r * w, b.c.g * w, b.c.b * w], i * 3); far.set([(rnd() - 0.5) * 2 * wide[0], (rnd() - 0.35) * 2 * wide[1], (rnd() - 0.5) * 2 * wide[2]], i * 3); lag[i] = rnd() * 0.6 + clamp((v.x + 2) / 4) * 0.4; } }); } finally { Math.random = old; }
+    const mesh = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1, 0), new THREE.MeshPhysicalMaterial({ roughness: 0.55 }), n); mesh.material.onBeforeCompile = studioLight as any; mesh.instanceColor = new THREE.InstancedBufferAttribute(tint, 3); mesh.frustumCulled = false; mesh.castShadow = true; return { mesh, home, far, lag };
+  }, [n, size, JSON.stringify(wide), JSON.stringify(parts.map((p) => [p.geometry, p.size, p.at, col(p.material?.color ?? '#ffffff')]))]);
+  const place = (_: THREE.Object3D, now: number) => { const f = keyed(o.form, now, 1), A = kit.mesh.instanceMatrix.array as Float32Array, k0 = size * clamp((1.02 - f) / 0.16); for (let i = 0; i < n; i++) { const p = clamp(f * 1.5 - kit.lag[i] * 0.5), e = p * p * (3 - 2 * p), q = 1 - e, a = q * (1.1 + kit.lag[i]) + now * 0.12 * q, c = Math.cos(a), s1 = Math.sin(a), X = kit.far[i * 3], Z = kit.far[i * 3 + 2], j = i * 16, k = k0 * (0.7 + 0.8 * kit.lag[i]); A.fill(0, j, j + 16); A[j] = A[j + 5] = A[j + 10] = k; A[j + 15] = 1; A[j + 12] = kit.home[i * 3] * e + (X * c - Z * s1) * q; A[j + 13] = kit.home[i * 3 + 1] * e + (kit.far[i * 3 + 1] + Math.sin(now * 0.7 + kit.lag[i] * 40) * 0.12) * q; A[j + 14] = kit.home[i * 3 + 2] * e + (X * s1 + Z * c) * q; } kit.mesh.instanceMatrix.needsUpdate = true; };
+  return <primitive object={kit.mesh} userData={{ place }} />;
+};
+/** The parts of a ready-made object at one moment. */
+const partsOf = (o: any, t: number, theme: any) => { const m = o.material ?? {}; return MODELS[o.model].parts({ c: tone(m, t, theme, 'accent'), a: tone({ color: o.accent, recolor: o.reaccent }, t, theme, '#d9a850'), m: m.type, tx: m.swap ? m.swap.reduce((q: any, x: any) => (t >= x[0] ? x[1] : q), m.texture ?? m.swap[0][1]) : m.texture, on: m.glow }); };
+/** A ready-made object: its parts move together, come apart (`apart`) or form out of dust (`form`). */
 const Model: React.FC<{ o: any; t: number; tx: Record<string, THREE.Texture> }> = ({ o, t, tx }) => {
-  const { film: { theme } } = useFilm(), m = o.material ?? {};
-  const parts = useMemo(() => MODELS[o.model].parts({ c: color(m.color ?? 'accent', theme), a: color(o.accent, theme, '#d9a850'), m: m.type, tx: m.swap ? m.swap.reduce((q: any, x: any) => (t >= x[0] ? x[1] : q), m.texture ?? m.swap[0][1]) : m.texture, on: m.glow }), [m.swap?.filter((x: any) => t >= x[0]).length, JSON.stringify([o.model, m, o.accent])]);
+  const { film: { theme } } = useFilm(), m = o.material ?? {}, form = keyed(o.form, t, 1), solid = clamp((form - 0.8) / 0.2);
+  const parts = useMemo(() => partsOf(o, t, theme), [m.swap?.filter((x: any) => t >= x[0]).length, JSON.stringify([o.model, m, o.accent]), m.recolor || o.reaccent ? t : 0]);
+  const away = useMemo(() => apartAt(parts), [o.model, parts.length]);
   const place = (x: THREE.Object3D, now: number) => { const p = key3(o.position, now, [0, 0, 0]), r = key3(o.rotation, now, [0, 0, 0]), s = key3(o.scale, now, [1, 1, 1]); x.position.set(p[0], p[1], p[2]); x.rotation.set((r[0] * Math.PI) / 180, (r[1] * Math.PI) / 180, (r[2] * Math.PI) / 180); x.scale.set(Math.max(s[0], 1e-4), Math.max(s[1], 1e-4), Math.max(s[2], 1e-4)); };
   if (o.scatter) return <>{parts.map((p, i) => <Obj key={i} o={{ ...p, part: p, scatter: o.scatter, position: o.position, rotation: o.rotation, scale: o.scale, shadow: undefined }} t={t} tx={tx} />)}</>;
-  return <group userData={{ place }}>{parts.map((p, i) => <Obj key={i} o={{ ...p, part: p, shadow: undefined }} t={t} tx={tx} />)}</group>;
+  const move = (i: number) => (o.apart === undefined ? undefined : (x: THREE.Object3D, now: number) => { const k = keyed(o.apart, now, 0), a = parts[i].at ?? [0, 0, 0], v = away[i]; x.position.set(a[0] + v[0] * k, a[1] + v[1] * k, a[2] + v[2] * k); });
+  return <group userData={{ place }}>{parts.map((p, i) => <Obj key={i} o={{ ...p, part: p, shadow: undefined, solid, move: move(i) }} t={t} tx={tx} />)}{o.form !== undefined && form < 1 ? <Dust o={o} parts={parts} col={(c) => color(c, theme)} /> : null}</group>;
+};
+/** Words with a thin line to a part of a 3D object. They follow the part and the camera. */
+const Labels: React.FC<{ l: any; t: number; w: number; h: number; tag?: string }> = ({ l, t, w, h, tag }) => {
+  const { film: { theme }, unit } = useFilm(), c = l.camera, P = new THREE.Vector3(...V3(key3(c.position, t, [0, 0, 8]))), f = new THREE.Vector3(...V3(key3(c.lookAt, t, [0, 0, 0]))).sub(P).normalize(), side = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize(), up = new THREE.Vector3().crossVectors(side, f), k = Math.tan(((c.fov ?? 35) * Math.PI) / 360), ty = role(theme, 'label');
+  return <>{l.labels.map((q: any, i: number) => {
+    const at = q.at ?? 0, end = q.until ?? Infinity; if (t < at || t > end) return null;
+    const o = l.objects.find((x: any) => x.id === q.object), v = new THREE.Vector3(...V3(q.point ?? [0, 0, 0]));
+    if (o) {
+      if (o.model && q.part) { const ps = partsOf(o, t, theme), n = ps.findIndex((p: any) => p.name === q.part); if (n < 0) throw new Error(`label "${q.text}": model "${o.model}" has no part "${q.part}". It has: ${[...new Set(ps.map((p: any) => p.name).filter(Boolean))].join(', ') || 'none'}`); const p: any = ps[n], away = apartAt(ps)[n], z = keyed(o.apart, t, 0), y = p.geometry === 'loft' ? p.points.reduce((e: number, k: number[]) => e + (k[1] + k[2]) / 2, 0) / p.points.length : p.geometry === 'lathe' ? (Math.min(...p.points.map((e: number[]) => e[1])) + Math.max(...p.points.map((e: number[]) => e[1]))) / 2 : 0, mid = new THREE.Vector3(0, y, 0).applyEuler(new THREE.Euler(...V3((p.turn ?? [0, 0, 0]).map((d: number) => (d * Math.PI) / 180)))); v.add(mid).add(new THREE.Vector3((p.at?.[0] ?? 0) + away[0] * z, (p.at?.[1] ?? 0) + away[1] * z, (p.at?.[2] ?? 0) + away[2] * z)); }
+      const S = key3(o.scale, t, [1, 1, 1]), R = key3(o.rotation, t, [0, 0, 0]), T = key3(o.position, t, [0, 0, 0]); v.multiply(new THREE.Vector3(...V3(S))).applyEuler(new THREE.Euler((R[0] * Math.PI) / 180, (R[1] * Math.PI) / 180, (R[2] * Math.PI) / 180)).add(new THREE.Vector3(...V3(T)));
+    }
+    v.sub(P); const d = v.dot(f); if (d <= 0.05) return null;
+    const x = (v.dot(side) / (d * k * (w / h)) + 1) * 0.5 * w, y = (1 - v.dot(up) / (d * k)) * 0.5 * h, dir = q.side === 'left' ? -1 : 1, size = q.size ?? 34 * unit, len = (q.length ?? 130 * unit), rise = -(q.rise ?? 0), out = clamp((end - t) / 0.25), e = (from: number, dur: number) => 1 - (1 - clamp((t - at - from) / dur)) ** 4, col = color(q.color ?? 'ink', theme), dot = color(q.dot ?? 'accent', theme), g = e(0.1, 0.45), wd = e(0.32, 0.5), pad = 14 * unit;
+    return <div key={i} style={{ position: 'absolute', left: x, top: y, opacity: out }}>
+      <svg width={1} height={1} style={{ position: 'absolute', overflow: 'visible' }}><line x1={0} y1={0} x2={dir * len * g} y2={rise * g} stroke={col} strokeOpacity={0.75} strokeWidth={2 * unit} /><circle r={11 * unit * e(0, 0.35)} fill={dot} fillOpacity={0.25} /><circle r={5 * unit * e(0, 0.35)} fill={dot} /></svg>
+      <div data-q={`${tag ?? ''}/${l.id}.label${i + 1}`} data-flags="" style={{ position: 'absolute', [dir < 0 ? 'right' : 'left']: len + pad, top: rise, transform: `translate(${(1 - wd) * -dir * 24 * unit}px, -50%)`, opacity: wd, whiteSpace: 'nowrap', textAlign: dir < 0 ? 'right' : 'left', fontFamily: fontCss(ty.font), fontWeight: q.weight ?? 560, fontSize: size, lineHeight: 1.15, letterSpacing: '-0.015em', color: col }}><span data-w="">{q.text}</span>{q.sub ? <div style={{ fontSize: size * 0.62, fontWeight: 440, letterSpacing: 0, opacity: 0.72, marginTop: 4 * unit }}><span data-w="">{q.sub}</span></div> : null}</div>
+    </div>;
+  })}</>;
 };
 /** One seamless sheet of paper: floor that curves up into the wall. */
 const mirror = { map: { value: null as THREE.Texture | null }, mat: { value: new THREE.Matrix4() }, k: { value: 0 }, y: { value: 0 }, j: { value: new THREE.Vector2() } };
@@ -283,18 +331,18 @@ vec2 q=u-.5;q.x*=res.x/res.y;c*=1.-vi*smoothstep(.35,1.05,length(q));c+=(h(gl_Fr
   return null;
 };
 export const withLook = (l: any) => { const k = LOOKS[l.look]; return k ? { ...l, lights: { ...k.lights, ...l.lights }, stage: l.stage === false || (!k.stage && !l.stage) ? undefined : { ...k.stage, ...l.stage }, render: { ...k.render, ...l.render } } : { ...l, stage: l.stage || undefined }; };
-export const ThreeLayer: React.FC<{ l: any; t: number; w: number; h: number }> = ({ l: raw, t, w, h }) => {
+export const ThreeLayer: React.FC<{ l: any; t: number; w: number; h: number; tag?: string }> = ({ l: raw, t, w, h, tag }) => {
   const l = withLook(raw);
   const { film: { theme } } = useFilm();
   const tx = useTextures([...new Set(l.objects.flatMap((o: any) => [o.material?.texture, ...(o.material?.swap ?? []).map((q: any) => q[1])]).filter(Boolean))] as string[]);
   const L = l.lights ?? {}, kc = color(L.keyColor, theme, '#ffffff'), rc = color(L.rimColor, theme, '#ffffff'), fl = l.stage ? color(l.stage.color, theme, '#d9c2a8') : null;
   if (!tx) return null;
-  return <ThreeCanvas width={Math.round(w)} height={Math.round(h)} shadows="soft" gl={{ antialias: false, alpha: true, preserveDrawingBuffer: true, premultipliedAlpha: true }} style={{ width: '100%', height: '100%' }}>
+  return <><ThreeCanvas width={Math.round(w)} height={Math.round(h)} shadows="soft" gl={{ antialias: false, alpha: true, preserveDrawingBuffer: true, premultipliedAlpha: true }} style={{ width: '100%', height: '100%' }}>
     <Env k={L.environment ?? 0.8} keyC={kc} rimC={rc} room={color(L.room, theme, fl ?? '#30343a')} /><ambientLight intensity={L.ambient ?? 0.12} />
     <hemisphereLight args={['#000000', fl ?? '#000000', L.bounce ?? (fl ? 0.9 : 0)]} />
     {l.stage ? <Stage s={l.stage} /> : null}
     {l.objects.map((o: any, i: number) => (o.model ? <Model key={o.id ?? i} o={o} t={t} tx={tx} /> : <Obj key={o.id ?? i} o={o} t={t} tx={tx} />))}
     <Studio l={l} t={t} solid={!!l.stage} />
-  </ThreeCanvas>;
+  </ThreeCanvas>{l.labels ? <Labels l={l} t={t} w={w} h={h} tag={tag} /> : null}</>;
 };
 export { clamp, hash };

@@ -1,10 +1,24 @@
 // Turns the authored film into the resolved film the renderer and the mixer consume:
 // every time expression becomes a number, every scene gets an absolute start.
 import type { FilmT } from './schema.ts';
+import { MODELS } from '../renderer/kit.ts';
 
 export type Word = { word: string; start: number; end: number };
 export type VoiceClip = { file: string; duration: number; words: Word[]; offset: number };
 export type VoiceMap = Record<string, VoiceClip>;
+
+/** A label must point at something that exists; better said before the film is drawn. */
+function checkLabels(layers: any[], ctx: { where: string; warn: (m: string) => void }) {
+  for (const l of layers) {
+    if (l.children) checkLabels(l.children, ctx); if (l.type !== 'three') continue;
+    for (const q of l.labels ?? []) {
+      if (!q.object) continue; const o = l.objects.find((x: any) => x.id === q.object), at = `${ctx.where}, layer ${l.id}, label "${q.text}"`;
+      if (!o) { ctx.warn(`${at}: there is no object "${q.object}"`); continue; } if (!q.part) continue;
+      const names = o.model ? [...new Set(MODELS[o.model].parts({ c: '#888888', a: '#888888' }).map((p) => p.name).filter(Boolean))] : [];
+      if (!names.includes(q.part)) ctx.warn(`${at}: no part "${q.part}". It has: ${names.join(', ') || 'no named parts'}`);
+    }
+  }
+}
 
 export const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -46,7 +60,7 @@ function resolveIn(node: any, ctx: any): any {
     if (TIME_KEYS.has(k) && k !== 'at' || (k === 'at' && (typeof v === 'number' || (typeof v === 'string' && node.stops === undefined)))) out[k] = resolveTime(v as any, ctx);
     else if (k === 'keys' || k === 'camera' && !(v as any)?.position) out[k] = Object.fromEntries(Object.entries(v as any).map(([p, ks]) => [p, (ks as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]])]));
     else if (k === 'params') out[k] = (v as any[]).map((p) => (Array.isArray(p) ? p.map((q: any) => [resolveTime(q[0], ctx), q[1], q[2]]) : p));
-    else if (['position', 'rotation', 'scale', 'lookAt', 'focus', 'to', 'power', 'spread', 'swap'].includes(k) && Array.isArray(v) && Array.isArray(v[0])) out[k] = (v as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]]);
+    else if (['position', 'rotation', 'scale', 'lookAt', 'focus', 'to', 'power', 'spread', 'swap', 'form', 'apart', 'recolor', 'reaccent'].includes(k) && Array.isArray(v) && Array.isArray(v[0])) out[k] = (v as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]]);
     else out[k] = resolveIn(v, ctx);
   }
   return out;
@@ -65,6 +79,7 @@ export function compile(film: FilmT, voice: VoiceMap = {}): { film: Compiled; wa
     const duration = frames / fps;
     const v = voice[s.id] ? { ...voice[s.id], offset: s.voiceover?.offset ?? 0.3 } : undefined;
     const ctx = { duration, start: start / fps, bpm, voice: v, where: `scene ${s.id}`, warn: (m: string) => { if (!warnings.includes(m)) warnings.push(m); } };
+    checkLabels(s.layers, ctx);
     const r = resolveIn({ layers: carried(i, s.layers), camera: s.camera, sfx: s.sfx ?? [] }, ctx);
     const out = { ...s, ...r, duration, frames, startFrame: start, start: start / fps, transition: s.transition ?? { type: 'cut' } };
     if (v) {

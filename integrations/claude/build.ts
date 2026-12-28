@@ -20,6 +20,6 @@ const cli = path.join(ROOT, 'node_modules/@anthropic-ai/mcpb/dist/cli/cli.js');
 console.log((await run(runtime().node, [cli, 'validate', path.join(dir, 'manifest.json')])).out.trim());
 console.log((await run(runtime().node, [cli, 'pack', dir, out])).out.trim().split('\n').slice(-6).join('\n'));
 // The /sipic command, as a skill the Claude apps can upload.
-// Its guides are the ones the hosted service gives out.
-fs.rmSync(path.join(ROOT, 'integrations/claude/skill/sipic/guides'), { recursive: true, force: true }); fs.cpSync(path.join(ROOT, 'cloud/skill/guides'), path.join(ROOT, 'integrations/claude/skill/sipic/guides'), { recursive: true });
+// Its guides and formats are the ones the hosted service gives out.
+for (const n of ['guides', 'formats', 'rules.md']) { const to = path.join(ROOT, 'integrations/claude/skill/sipic', n); fs.rmSync(to, { recursive: true, force: true }); fs.cpSync(path.join(ROOT, 'cloud/skill', n), to, { recursive: true }); }
 const zip = path.join(ROOT, 'integrations/claude/sipic-skill.zip'); fs.rmSync(zip, { force: true }); await run('/usr/bin/zip', ['-r', '-q', '-X', zip, 'sipic', '-x', '*.DS_Store'], { cwd: path.join(ROOT, 'integrations/claude/skill') }); console.log(`Skill: ${zip}`);

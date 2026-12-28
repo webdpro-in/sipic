@@ -2,10 +2,32 @@ const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [..
 let sayT; const say = (m, ms = 3200) => { const b = $('#say'); b.textContent = m; b.classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => b.classList.remove('on'), ms); };
 const copy = async (t, m) => { try { await navigator.clipboard.writeText(t); say(m); } catch { say('Your browser blocked copying. Select the text and copy it.'); } };
 const call = async (method, url, body) => { const r = await fetch(url, { method, ...(body instanceof Blob ? { body } : body ? { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } } : {}) }), d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'That did not work. Try again.'); return d; };
-$$('[data-copy]').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copy, 'Copied')));
+$$('[data-copy]').forEach((b) => b.addEventListener('click', () => copy(b.dataset.copy, b.dataset.said || 'Copied')));
 
 /* Home */
-$('#ask')?.addEventListener('submit', (e) => { e.preventDefault(); const f = new FormData(e.target), r = f.get('ref').trim(), p = f.get('product').trim(); if (!p) { say('Add your product first'); e.target.elements.product.focus(); return; } copy(`/sipic ${r ? `Reference: ${r} ` : ''}Product: ${p}`, 'Copied. Paste it into Claude.'); });
+const link = (s) => /^https?:\/\/|^(www\.)?[a-z0-9-]+(\.[a-z]{2,})+\//i.test(s);
+$('#ask')?.addEventListener('submit', (e) => { e.preventDefault(); const f = new FormData(e.target), r = f.get('ref').trim(), p = f.get('product').trim(); if (!p) { say('Add your product first'); e.target.elements.product.focus(); return; } copy(`/sipic ${r ? `${link(r) ? 'Reference' : 'Format'}: ${r} ` : ''}Product: ${p}`, 'Copied. Paste it into Claude.'); });
+/* Clips play only while they can be seen, and one button stops them all */
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches; let held = calm; const seen = new Set();
+const run = (v) => { if (!v.getAttribute('src')) v.src = v.dataset.src; v.muted = true; v.play().catch(() => {}); };
+const eyes = 'IntersectionObserver' in window && new IntersectionObserver((list) => list.forEach(({ target: v, isIntersecting: on }) => { if (on) { seen.add(v); if (!held) run(v); } else { seen.delete(v); v.pause(); } }), { threshold: 0.35 });
+$$('.wall button video, .screen video').forEach((v) => eyes && eyes.observe(v));
+const holds = $$('[data-hold]'), mark = () => holds.forEach((b) => { b.textContent = held ? 'Play' : 'Pause'; b.setAttribute('aria-label', held ? 'Play the sample films' : 'Pause the sample films'); }); mark();
+holds.forEach((b) => b.addEventListener('click', () => { held = !held; mark(); seen.forEach((v) => (held ? v.pause() : run(v))); }));
+const stage = $('#stage');
+if (stage) {
+  const v = $('video', stage), tabs = $$('[data-show]', stage), field = $('#ask').elements.ref; let typed = false; field.addEventListener('input', () => { typed = true; });
+  const show = (b) => { tabs.forEach((x) => { x.setAttribute('aria-pressed', x === b); x.firstChild.style.setProperty('--p', 0); }); const id = b.dataset.show; v.poster = `/formats/${id}.jpg`; v.dataset.src = `/formats/${id}.mp4`; v.removeAttribute('src'); if (held) v.load(); else run(v); if (!typed) field.value = b.lastChild.textContent; };
+  tabs.forEach((b) => b.addEventListener('click', () => { typed = false; show(b); })); v.addEventListener('ended', () => show(tabs[(tabs.findIndex((x) => x.getAttribute('aria-pressed') === 'true') + 1) % tabs.length]));
+  v.addEventListener('timeupdate', () => { const b = tabs.find((x) => x.getAttribute('aria-pressed') === 'true'); if (v.duration) b.firstChild.style.setProperty('--p', v.currentTime / v.duration); });
+}
+$$('.filter [data-kind]').forEach((b) => b.addEventListener('click', () => { $$('.filter [data-kind]').forEach((x) => x.setAttribute('aria-pressed', x === b)); const k = b.dataset.kind, wall = $('.wall'), on = $$('.wall > li').filter((l) => { l.hidden = Boolean(k) && l.dataset.kind !== k; return !l.hidden; }); wall.dataset.cols = !k ? '' : on.length === 3 && !on.some((l) => l.classList.contains('tall')) ? 3 : 2; }));
+const view = $('#view');
+if (view) {
+  let back; const box = $('.in', view);
+  $$('[data-open]').forEach((b) => b.addEventListener('click', () => { back = b.nextElementSibling; box.append(...back.childNodes); $('h2', box).id = 'view-name'; view.setAttribute('aria-labelledby', 'view-name'); const v = $('video', box); if (!v.getAttribute('src')) v.src = v.dataset.src; reel?.pause(); stop(); view.showModal(); v.play().catch(() => {}); }));
+  view.addEventListener('close', () => { $('video', box).pause(); $('h2', box).removeAttribute('id'); back.append(...box.childNodes); }); view.addEventListener('click', (e) => { if (e.target === view) view.close(); });
+}
 const reel = $('#reel');
 if (reel) {
   const bars = $$('.strip button'); bars.forEach((b) => { b.style.flexGrow = b.dataset.len; b.addEventListener('click', () => { reel.currentTime = Number(b.dataset.at) + 0.02; reel.play().catch(() => {}); }); });

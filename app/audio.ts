@@ -4,6 +4,7 @@ import { ROOT, runtime } from './config.ts';
 import type { Compiled, VoiceMap } from './compile.ts';
 import { at, readJson, sha, writeJson, fileHash, type Project } from './store.ts';
 import { run } from './proc.ts';
+import { foley, layered, type Cue } from './foley.ts';
 
 /** Music follows the story: a scene's energy sets how full the arrangement is. */
 export function energyOf(film: Compiled): [number, number][] {
@@ -13,14 +14,16 @@ export function energyOf(film: Compiled): [number, number][] {
 }
 export async function mix(p: Project, film: Compiled, voice: VoiceMap): Promise<{ file: string; report: any }> {
   const a = film.audio ?? {}, asset = (id: string) => { const r = p.assets.find((x) => x.id === id); if (!r) throw new Error(`Missing audio asset "${id}"`); return at(p.slug, r.file); };
+  const how = a.effects ?? 'auto', written: Cue[] = film.scenes.flatMap((s) => (s.sfx ?? []).map((x: any) => ({ at: +(s.start + x.at).toFixed(3), type: x.type ?? (x.asset ? undefined : 'tick'), file: x.asset ? asset(x.asset) : undefined, gain: x.gain ?? 0, pan: x.pan })));
+  const { cues, hush } = layered(how === 'none' ? [] : how === 'written' ? written : [...written, ...foley(film)]);
   const m = a.music ?? {}, plan: any = {
     duration: film.duration, bpm: film.bpm, loudness: a.loudness ?? -14, ffmpeg: runtime().ffmpeg,
     voice: film.scenes.filter((s) => voice[s.id] && s.voiceover?.text).map((s) => ({ file: at(p.slug, voice[s.id].file), at: s.start + (s.voiceover.offset ?? 0.3), gain: a.voice?.gain ?? 0 })),
-    music: { ...m, source: m.source ?? 'generated', file: m.asset ? asset(m.asset) : undefined, energy: energyOf(film) },
-    sfx: film.scenes.flatMap((s) => (s.sfx ?? []).map((x: any) => ({ at: +(s.start + x.at).toFixed(3), type: x.type ?? (x.asset ? undefined : 'tick'), file: x.asset ? asset(x.asset) : undefined, gain: x.gain ?? 0, pan: x.pan }))),
+    music: { ...m, seed: m.seed ?? parseInt(sha(p.slug).slice(0, 6), 16), hush, source: m.source ?? 'generated', file: m.asset ? asset(m.asset) : undefined, energy: energyOf(film) },
+    sfx: cues.sort((x, y) => x.at - y.at),
   };
   const files = [...plan.voice.map((v: any) => v.file), plan.music.file, ...plan.sfx.map((s: any) => s.file)].filter(Boolean), hs = await Promise.all([...new Set<string>(files)].map(fileHash));
-  const key = sha(JSON.stringify([plan, hs, fs.readFileSync(path.join(ROOT, 'voice-engine/sound.py'), 'utf8').length])), out = at(p.slug, 'audio', `mix-${key}.wav`), rep = out.replace('.wav', '.json');
+  const key = sha(JSON.stringify([plan, hs, fs.readFileSync(path.join(ROOT, 'voice-engine/sound.py'), 'utf8')])), out = at(p.slug, 'audio', `mix-${key}.wav`), rep = out.replace('.wav', '.json');
   if (fs.existsSync(out) && fs.existsSync(rep)) return { file: out, report: readJson(rep) };
   const pf = at(p.slug, 'audio', `plan-${key}.json`), tmp = out.replace('.wav', '.tmp.wav');
   writeJson(pf, { ...plan, out: tmp });

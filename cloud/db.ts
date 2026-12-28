@@ -17,6 +17,7 @@ CREATE INDEX IF NOT EXISTS tokens_grp ON tokens(grp);
 CREATE TABLE IF NOT EXISTS usage(user TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS usage_user ON usage(user, kind, at);
 CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY, uses INTEGER NOT NULL, note TEXT, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS keys(id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, created INTEGER NOT NULL, last INTEGER, calls INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS resets(hash TEXT PRIMARY KEY, user TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);`);
 export type User = { id: string; email: string; name: string; pass: string; created: number; films: number | null };
 export const now = () => Math.floor(Date.now() / 1000);
@@ -39,9 +40,15 @@ export async function newGuest() { const id = crypto.randomBytes(9).toString('he
 export function newSession(user: string) { const t = random(); run('INSERT INTO sessions VALUES(?,?,?)', hash(t), user, now() + 30 * 86400); return t; }
 export const sessionUser = (t?: string) => (t ? one<User>('SELECT u.* FROM sessions s JOIN users u ON u.id=s.user WHERE s.hash=? AND s.expires>?', hash(t), now()) : undefined);
 export function sweep() { const n = now(); run('DELETE FROM sessions WHERE expires<?', n); run('DELETE FROM codes WHERE expires<?', n); run('DELETE FROM tokens WHERE expires<?', n); run('DELETE FROM resets WHERE expires<?', n); run('DELETE FROM clients WHERE created<? AND id NOT IN (SELECT client FROM tokens)', n - 7 * 86400); }
+/** Access keys, for apps and code that cannot press Allow. The key itself is shown once and kept only as a hash. */
+export const KEYS_EACH = 5;
+export function newKey(user: string, name: string) { if (one<{ n: number }>('SELECT COUNT(*) n FROM keys WHERE user=?', user)!.n >= KEYS_EACH) return; const k = `sipic_${random()}`; run('INSERT INTO keys VALUES(?,?,?,?,?,NULL,0)', random(9), hash(k), user, name.replace(/\s+/g, ' ').trim().slice(0, 40) || 'My key', now()); return k; }
+export const useKey = (k: string) => one<{ user: string; id: string }>('UPDATE keys SET last=?, calls=calls+1 WHERE hash=? RETURNING user, id', now(), hash(k));
+export const keysOf = (user: string) => all<{ id: string; name: string; created: number; last: number | null; calls: number }>('SELECT id, name, created, last, calls FROM keys WHERE user=? ORDER BY created DESC', user);
+export const dropKey = (user: string, id: string) => run('DELETE FROM keys WHERE user=? AND id=?', user, id);
 export const workspace = (id: string) => path.join(DATA, 'accounts', id);
 /** Guest spaces that no Claude and no browser has used for 90 days. */
-export const idleGuests = () => all<{ id: string }>("SELECT id FROM users WHERE email LIKE '%@guest' AND created<? AND id NOT IN (SELECT user FROM tokens) AND id NOT IN (SELECT user FROM sessions) AND id NOT IN (SELECT user FROM usage WHERE at>?)", now() - 90 * 86400, now() - 90 * 86400).map((u) => u.id);
+export const idleGuests = () => all<{ id: string }>("SELECT id FROM users WHERE email LIKE '%@guest' AND created<? AND id NOT IN (SELECT user FROM tokens) AND id NOT IN (SELECT user FROM sessions) AND id NOT IN (SELECT user FROM usage WHERE at>?) AND id NOT IN (SELECT user FROM keys WHERE COALESCE(last, created)>?)", now() - 90 * 86400, now() - 90 * 86400, now() - 90 * 86400).map((u) => u.id);
 /** One key for signing file links and forms, made on first start. */
 const kf = path.join(DATA, 'signing-key'); if (!fs.existsSync(kf)) fs.writeFileSync(kf, random(48), { mode: 0o600 });
 const KEY = fs.readFileSync(kf);

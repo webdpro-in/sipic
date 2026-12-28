@@ -22,6 +22,19 @@ Type `/sipic` in Claude with two things: a reference video, and your product or 
 
 The reference can be a link (YouTube, Vimeo, Instagram and similar, or a direct video link) or a file. The product can be a website, files, or a description of the video you want. Use only references you are allowed to download.
 
+## Formats
+
+Every kind of film has a name and its own page in [cloud/skill/formats](cloud/skill/formats/README.md): launch film, app in a room, kinetic type, paper world and more. Name one after `/sipic`, or show a reference and Claude finds the closest one.
+
+To add a format, follow [new-format.md](cloud/skill/formats/new-format.md), save it in that folder and list it in the folder's README. Then:
+
+```
+node cloud/formats.ts look my-format    # draws it, to check
+node cloud/formats.ts clip my-format    # makes the clip for the website
+```
+
+The website, the guide and the Claude plugin pick it up from there.
+
 - **Claude Code:** copy `integrations/claude/skill/sipic` to `~/.claude/skills/`.
 - **Claude Desktop:** in Customize, Skills, upload `integrations/claude/sipic-skill.zip`. If `/sipic` is not listed, write "Use Sipic" instead.
 

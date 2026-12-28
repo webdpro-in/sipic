@@ -66,8 +66,8 @@ export function useOf(name: string, film: FilmT) {
   for (const s of film.scenes) { const w = joins ? 1 : s.duration; let k = 0; walk(s.layers, (l) => { k = Math.max(k, Number(e.has(l, s, film))); }); all += w; got += w * Math.min(1, k); }
   return all ? got / all : 0;
 }
-export function compareFilms(ref: any, mine: any, film: FilmT, o: { effects?: Effect[]; leftOut?: number[]; order?: string[] } = {}): Report {
-  const A: BeatM[] = ref.beats.filter((b: BeatM) => !o.leftOut?.includes(b.n)), B: BeatM[] = mine.beats, diffs: Diff[] = [], parts: Report['parts'] = [];
+export function compareFilms(ref: any, mine: any, film: FilmT, o: { effects?: Effect[]; leftOut?: number[]; order?: string[]; seconds?: number } = {}): Report {
+  const A: BeatM[] = (o.seconds ? goRound(ref.beats as BeatM[], o.seconds) : ref.beats).filter((b: BeatM) => !o.leftOut?.includes(b.n)), B: BeatM[] = mine.beats, diffs: Diff[] = [], parts: Report['parts'] = [];
   let t = 0; const spans = film.scenes.map((s) => ({ id: s.id, a: t, b: (t += s.duration) })), sceneAt = (b: BeatM) => { const m = (b.start + b.end) / 2; return spans.find((s) => m >= s.a && m < s.b)?.id ?? spans.at(-1)?.id; };
   /* beats */
   const w = (b: BeatM) => Math.sqrt(Math.max(0.3, b.length)), W = A.reduce((x, b) => x + w(b), 0), pairs = align(A, B), extra = pairs.filter((p) => !p.a.length).map((p) => B[p.b[0]]), beats: Report['beats'] = []; let got = 0;
@@ -127,9 +127,18 @@ export function copied(text: string, ref: string[], names: string[]): string | n
 }
 /** Changes when anything that can be seen or heard in the film changes. */
 export const filmKey = (c: { film: any; voice: any }) => sha(JSON.stringify([c.film, Object.values(c.voice ?? {}).map((v: any) => v.file)]));
+/** A film runs 40 to 60 seconds, unless the user named another length. */
+export const SHORTEST = 40, LONGEST = 60;
+export const wantedLength = (asked: number | undefined, reference = 45) => asked ?? Math.min(LONGEST, Math.max(SHORTEST, reference));
+/** A reference shorter than the film goes round again: its beats repeat, numbered on, until they fill the length. */
+export function goRound<T extends { n: number; start: number; end: number; length: number; join: string }>(beats: T[], seconds: number): T[] {
+  const total = beats.reduce((x, b) => x + b.length, 0), N = beats.length; if (!N || total <= 0 || total >= seconds - 1.5) return beats;
+  const out: T[] = []; let t = 0; for (let i = 0; t < seconds - 0.5 && i < 400; i++) { const b = beats[i % N]; out.push({ ...b, n: b.n + N * Math.floor(i / N), start: t, end: t + b.length, join: b.join === 'end' ? 'cut' : b.join }); t += b.length; }
+  out[out.length - 1].join = 'end'; return out;
+}
 export const refWords = (m: any): string[] => [...new Set<string>((m.beats ?? []).flatMap((b: any) => b.words.split(' / ')).map((x: string) => x.trim()).filter((x: string) => x.length > 3))];
 export function planErrors(ref: BeatM[], rows: Row[], left: number[], o: { target?: number; words: string[]; names: string[] }): { errors: string[]; warnings: string[] } {
-  const errors: string[] = [], warnings: string[] = [], need = ref.filter((b) => !left.includes(b.n)), got = new Map(rows.map((r) => [r.ref, r])), total = ref.reduce((x, b) => x + b.length, 0), cut = ref.filter((b) => left.includes(b.n)).reduce((x, b) => x + b.length, 0), target = o.target ?? Math.min(total, 90);
+  const errors: string[] = [], warnings: string[] = [], need = ref.filter((b) => !left.includes(b.n)), got = new Map(rows.map((r) => [r.ref, r])), total = ref.reduce((x, b) => x + b.length, 0), cut = ref.filter((b) => left.includes(b.n)).reduce((x, b) => x + b.length, 0), target = wantedLength(o.target, total);
   if (cut > Math.max(0, total - target) + 1.5) errors.push(`left_out drops ${cut.toFixed(1)}s, but the film should run ${target.toFixed(0)}s of the reference's ${total.toFixed(0)}s. Map more beats.`);
   const miss = need.filter((b) => !got.has(b.n)); if (miss.length) errors.push(`No beat answers reference beat ${miss.map((b) => b.n).join(', ')}. Every beat needs a row.`);
   for (const r of rows) if (!ref.some((b) => b.n === r.ref)) errors.push(`There is no reference beat ${r.ref}.`);

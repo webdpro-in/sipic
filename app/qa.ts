@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { runtime } from './config.ts';
 import { run } from './proc.ts';
 import { walk } from './schema.ts';
-import { evidence, filmNotes, themeNotes, words, type Note } from './director.ts';
+import { evidence, filmNotes, lengthNotes, themeNotes, words, type Note } from './director.ts';
 import { measuredContrast, parseColor } from './images.ts';
 import { stills, type Session } from '../renderer/pipeline.ts';
 import type { Project } from './store.ts';
@@ -15,7 +15,7 @@ export async function spelling(texts: { where: string; text: string }[], allow: 
   const bad = JSON.parse((await run(vision, ['spell', 'en'], { input: joined })).out) as { word: string; guesses: string[] }[];
   return [...new Map(bad.map((b) => [b.word, b])).values()].filter((b) => !ok.has(b.word.toLowerCase()) && !/\d/.test(b.word) && !/^[A-Z]{2,6}s?$/.test(b.word) && b.word.length > 2).map((b) => ({ level: 'warning' as const, where: texts.find((t) => t.text.includes(b.word))?.where ?? 'text', message: `Possible misspelling "${b.word}"${b.guesses.length ? ` (did you mean ${b.guesses.join(' / ')}?)` : ''}` }));
 }
-export function filmText(film: any) { const out: { where: string; text: string }[] = []; for (const s of film.scenes) { walk(s.layers, (l) => { if (l.text) out.push({ where: `scene ${s.id}, layer ${l.id}`, text: l.text }); l.swap?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.text })); l.data?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.label })); }); if (s.voiceover?.text) out.push({ where: `scene ${s.id}, voiceover`, text: s.voiceover.text.replace(/\[pause[^\]]*\]/gi, ' ') }); } return out; }
+export function filmText(film: any) { const out: { where: string; text: string }[] = []; for (const s of film.scenes) { walk(s.layers, (l) => { if (l.text) out.push({ where: `scene ${s.id}, layer ${l.id}`, text: l.text }); l.swap?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.text })); l.data?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.label })); if (l.type === 'three') l.labels?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.sub ? `${x.text}. ${x.sub}` : x.text })); }); if (s.voiceover?.text) out.push({ where: `scene ${s.id}, voiceover`, text: s.voiceover.text.replace(/\[pause[^\]]*\]/gi, ' ') }); } return out; }
 
 /** Renders each scene at the moments its text has settled and checks what is really on screen. */
 export async function layoutCheck(s: Session, dir: string, only?: string[]): Promise<{ notes: Note[]; frames: { frame: number; file: string; scene: string }[] }> {
@@ -44,7 +44,7 @@ export async function layoutCheck(s: Session, dir: string, only?: string[]): Pro
   return { notes, frames: r.map((f) => ({ frame: f.frame, file: f.file, scene: want.get(f.frame)! })) };
 }
 export async function preflight(p: Project, s: Session): Promise<Note[]> {
-  const f = s.cut.film, n = [...themeNotes(p, f.theme), ...filmNotes(p, f), ...s.warnings.map((m) => ({ level: 'warning' as const, where: 'timing', message: m }))];
+  const f = s.cut.film, done = p.renders?.some((r: any) => r.quality === 'final' && r.verified && (r.cut ?? p.cut) === p.cut), n: Note[] = [...themeNotes(p, f.theme), ...[...filmNotes(p, f), ...lengthNotes(p, f, s.cut.from)].map((x) => (x.final && done ? { ...x, level: 'warning' as const } : x)), ...s.warnings.map((m) => ({ level: 'warning' as const, where: 'timing', message: m }))];
   n.push(...await spelling(filmText(f), `${evidence(p)} ${p.name} ${(p.brand?.vocabulary ?? []).join(' ')}`));
   const theme = new Set(Object.values(f.theme.colors).map((c) => (c as string).toLowerCase())), stray = new Set<string>();
   f.scenes.forEach((c) => walk(c.layers, (l) => { for (const k of ['color', 'fill', 'stroke']) if (typeof l[k] === 'string' && /^#/.test(l[k]) && !theme.has(l[k].toLowerCase())) stray.add(l[k]); }));

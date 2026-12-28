@@ -69,9 +69,24 @@ test('a beat plan must answer every beat with the same length, the same kind of 
   assert.match(e([row(1, { words: 'Quick brown foxes run' }), ...rows.slice(1)]), /own words/); assert.match(e([row(1, { words: 'Better than Halvern' }), ...rows.slice(1)]), /own words/); assert.equal(e([row(1, { words: 'Orders, on time' }), ...rows.slice(1)]), '');
   assert.match(e(rows.slice(3), [1, 2, 3]), /left_out drops/); assert.equal(e(rows.slice(3), [1, 2, 3], { target: 6 }), ''); assert.match(mt.planErrors([{ ...ref[0], angle: 18 }] as any, [row(1, { join: 'end' })] as any, [], o).warnings.join(), /angle/);
 });
-test('the voice follows the reference unless the user asked for narration', () => {
-  const p = (lead?: string) => ({ assets: [], reference: lead ? { lead } : undefined }) as any, l = [{ id: 't', type: 'text', text: 'x' }], long = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty more', says = (q: any, f: any) => dir.filmNotes(q, f).filter((n) => /spoken words|narrat/.test(n.message)).map((n) => n.level), voiced = film([S('a', l, { voiceover: { text: long } })]);
-  assert.deepEqual(says(p('music'), voiced), ['error']); assert.deepEqual(says(p('music'), film([S('a', l)])), []); assert.deepEqual(says(p('music'), film([S('a', l, { voiceover: { text: 'Know before you go.' } })])), []); assert.deepEqual(says(p('music'), film(voiced.scenes, { audio: { voice: { asked: true } } })), []); assert.deepEqual(says(p('voice'), film([S('a', l)])), ['warning']); assert.deepEqual(says(p('voice'), voiced), []);
+test('every film speaks: short under music, free when asked, silent only when the user says so', () => {
+  const p = (lead?: string) => ({ assets: [], reference: lead ? { lead } : undefined }) as any, l = [{ id: 't', type: 'text', text: 'x' }], long = 'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty more', says = (q: any, f: any) => dir.filmNotes(q, f).filter((n) => /spoken words|no voice/.test(n.message)).map((n) => n.level), voiced = film([S('a', l, { voiceover: { text: long } })]), mute = film([S('a', l)]);
+  for (const lead of ['music', 'voice', 'silent', undefined]) { assert.deepEqual(says(p(lead), mute), ['error'], String(lead)); assert.deepEqual(says(p(lead), film(mute.scenes, { audio: { voice: { provider: 'none' } } })), []); assert.deepEqual(says(p(lead), film([S('a', l, { voiceover: { text: 'Know before you go.' } })])), []); }
+  assert.deepEqual(says(p('music'), voiced), ['error']); assert.deepEqual(says(p('voice'), voiced), []); assert.deepEqual(says(p('music'), film(voiced.scenes, { audio: { voice: { asked: true } } })), []); assert.deepEqual(says(p('music'), film([S('a', l, { duration: 30, voiceover: { text: long } })])), []);
+});
+test('presses, typing, cards and joins are heard on their own frame, and a written cue wins', async () => {
+  const { foley, layered } = await import('../app/foley.ts'), cues = (sc: any[], o: any = {}) => foley(compile(film(sc, o)).film), of = (c: any[], t: string) => c.filter((x) => x.type === t);
+  const a = S('a', [{ id: 'k', type: 'text', text: 'make a film', at: 0.5, enter: { type: 'type', duration: 0.6 } }, { id: 'h', type: 'cursor', x: 100, y: 100, clicks: [{ at: 'end-0.5' }] }, shape('c', { at: 1, enter: { type: 'pop' } })], { duration: 3 }), b = S('b', [shape('d')], { duration: 3, transition: { type: 'zoom', duration: 0.4 } });
+  const c = cues([a, b]); assert.deepEqual(of(c, 'click').map((x) => x.at), [2.5]); assert.ok(of(c, 'click')[0].pan! < 0); assert.ok(of(c, 'type').length >= 8 && of(c, 'type').every((x) => x.at >= 0.5 && x.at < 1.12)); assert.deepEqual(of(c, 'pop').map((x) => x.at), [1.04]); assert.equal(of(c, 'whoosh').length, 1); assert.ok(Math.abs(of(c, 'whoosh')[0].at - 3.18) < 0.01);
+  assert.equal(of(cues([{ ...a, sfx: [{ at: 2.45, type: 'tap' }] }, b]), 'click').length, 0);
+  const four = [0.2, 0.3, 0.8, 0.5].map((e, i) => S(`s${i}`, [shape('x')], { duration: 4, energy: e })); assert.deepEqual(of(cues(four), 'drop').map((x) => x.at), [8]); assert.equal(of(cues(four.map((s: any, i) => (i === 1 ? { ...s, sfx: [{ at: 1, type: 'drop' }] } : s))), 'drop').length, 0);
+  const d = layered([{ at: 8, type: 'drop', gain: -5 }]); assert.deepEqual(d.hush, [[7.58, 8]]); assert.deepEqual(d.cues.map((x) => x.type), ['riser', 'impact', 'click', 'shimmer']);
+});
+test('a film runs 40 to 60 seconds unless the user named a length, and a short reference goes round again', () => {
+  const f = (n: number) => film([S('a', [shape('x')], { duration: n })]), says = (n: number, ask?: number, from?: string) => dir.lengthNotes({ assets: [], targetDuration: ask } as any, f(n), from).map((x) => x.level);
+  assert.deepEqual(says(12), ['error']); assert.deepEqual(says(40), []); assert.deepEqual(says(60), []); assert.deepEqual(says(80), ['warning']); assert.deepEqual(says(12, 12), []); assert.deepEqual(says(20, 12), ['warning']); assert.deepEqual(says(12, undefined, 'main'), []);
+  assert.deepEqual([mt.wantedLength(undefined, 8), mt.wantedLength(undefined, 52), mt.wantedLength(undefined, 200), mt.wantedLength(15, 200)], [40, 52, 60, 15]);
+  const ref = six(), total = ref.reduce((x: number, b: any) => x + b.length, 0), long = mt.goRound(ref as any, 40); assert.equal(mt.goRound(ref as any, total), ref); assert.deepEqual(long.map((x: any) => x.n), long.map((_: any, i: number) => i + 1)); assert.ok(Math.abs(long.at(-1)!.end - 40) < 3); assert.equal(long.filter((x: any) => x.join === 'end').length, 1); assert.equal(long[6].length, ref[0].length);
 });
 test('a morph must name real layers, and the carried layer keeps no entrance or exit of its own', () => {
   const a = S('a', [shape('btn', { exit: { type: 'fade' } })]), b = (to: string) => S('b', [shape('card', { at: 0.5, enter: { type: 'rise' } })], { transition: { type: 'morph', carry: [{ from: 'btn', to }] } }), bad = (f: any) => dir.filmNotes({ assets: [] } as any, f).filter((n) => n.level === 'error' && /morph/.test(n.message)).length;
@@ -79,7 +94,7 @@ test('a morph must name real layers, and the carried layer keeps no entrance or 
 });
 
 test('the /sipic guides link to each other, name real tools, and their recipes are valid scenes', async () => {
-  const d = path.join(import.meta.dirname, '../cloud/skill'), files = ['SKILL.md', ...fs.readdirSync(path.join(d, 'guides')).map((f) => `guides/${f}`)], names = new Set([...(await import('../app/studio.ts')).tools.map((x) => x.name), 'get_upload_link']); let recipes = 0; const main = fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8');
+  const d = path.join(import.meta.dirname, '../cloud/skill'), files = ['SKILL.md', ...fs.readdirSync(path.join(d, 'guides')).map((f) => `guides/${f}`), 'rules.md', 'formats/README.md', 'formats/new-format.md'], names = new Set([...(await import('../app/studio.ts')).tools.map((x) => x.name), 'get_upload_link']); let recipes = 0; const main = fs.readFileSync(path.join(d, 'SKILL.md'), 'utf8');
   for (const f of files) {
     const s = fs.readFileSync(path.join(d, f), 'utf8'); if (f !== 'SKILL.md') assert.ok(main.includes(`](${f})`), `SKILL.md does not link ${f}`);
     for (const [, to] of s.matchAll(/\]\(([^)]+\.md)\)/g)) assert.ok(fs.existsSync(path.join(d, path.dirname(f), to)), `${f} links to a missing ${to}`);
@@ -87,6 +102,19 @@ test('the /sipic guides link to each other, name real tools, and their recipes a
     for (const [, j] of s.matchAll(/```json\n([\s\S]*?)```/g)) { recipes++; const v = film(JSON.parse(j), { audio: { voice: { provider: 'none' } } }), bad = dir.filmNotes({ assets: [] } as any, v).filter((n) => n.level === 'error'); assert.deepEqual(bad, [], `${f}: ${JSON.stringify(bad)}`); compile(v); }
   }
   assert.ok(recipes >= 8);
+});
+test('every format has a name, a listed page, a valid recipe and a clip, and both the guide and the plugin carry it', async () => {
+  const { FORMATS_DIR, formats, seconds } = await import('../app/formats.ts'), { guide } = await import('../app/guide.ts'), { skillFiles } = await import('../cloud/plugin.ts'), site = path.join(import.meta.dirname, '../cloud/site/formats'), page = fs.readFileSync(path.join(FORMATS_DIR, 'README.md'), 'utf8'), all = formats(), packed = skillFiles().map(([n]) => n);
+  assert.ok(all.length >= 16); assert.equal(new Set(all.map((f) => f.name)).size, all.length);
+  for (const f of all) {
+    for (const k of ['name', 'kind', 'about', 'say'] as const) assert.ok(f[k], `${f.id} has no ${k}`); assert.ok(page.includes(`[${f.name}](${f.id}.md)`), `${f.id} is not in the library page`);
+    for (const h of ['**Use it for:**', '**How to recognise it:**', '## The beats', '**Look:**', '**Sound:**', '## If it comes out wrong', '## Tested recipe']) assert.ok(f.text.includes(h), `${f.id} has no ${h}`);
+    const v = film(f.recipe!.scenes, { theme: f.recipe!.theme, audio: f.recipe!.audio, ...(f.recipe!.format ? { format: f.recipe!.format } : {}) }), assets = (f.recipe!.pictures ?? []).map((p) => ({ id: p.id, kind: 'image', w: p.width, h: p.height, role: p.role }));
+    assert.deepEqual(dir.filmNotes({ assets } as any, v).filter((n: any) => n.level === 'error').map((n: any) => n.message), [], f.id); assert.ok(seconds(f.recipe!) <= 20, f.id);
+    for (const x of ['mp4', 'jpg']) assert.ok(fs.existsSync(path.join(site, `${f.id}.${x}`)), `${f.id}.${x} is missing. Run node cloud/formats.ts clip ${f.id}`);
+    assert.ok(guide('formats').includes(`- ${f.id}: `)); assert.ok(guide(undefined, f.id).includes(`# ${f.name}`)); assert.ok(packed.includes(`formats/${f.id}.md`));
+  }
+  assert.match(guide(undefined, 'no-such-format'), /There is no format/); assert.match(guide(undefined, 'rules'), /# The rules/); assert.ok(packed.includes('rules.md'));
 });
 const CAM = { position: [[0, [0, 1, 8]]] };
 test('every ready object and light set-up is a valid scene, is in the guide, and own values win over a look', async () => {
@@ -104,3 +132,10 @@ test('3D shots count as real screens, moving light, edge light, soft focus and f
   assert.ok(has('light-sweep', { layer: { lights: { spots: [{ position: [[0, [0, 3, 0]], [2, [5, 3, 0], 'smooth']] }] } } })); assert.ok(!has('light-sweep', { layer: { lights: { spots: [{ position: [[0, [0, 3, 0]]] }] } } }));
 });
 test('what blocks a film is listed before smaller notes', () => { const t = dir.fmt([{ level: 'advice', where: 'a', message: '1' }, { level: 'warning', where: 'b', message: '2' }, { level: 'error', where: 'c', message: '3' }]); assert.deepEqual(t.split('\n').map((x) => x.split(' ')[1]), ['ERROR', 'WARNING', 'ADVICE']); });
+
+test('a product can form, open, change colour and name its parts, and a wrong part name is reported', async () => {
+  const { filmText } = await import('../app/qa.ts'), three = (part: string) => [{ id: 'p', type: 'three', x: 0, y: 0, w: 1920, h: 1080, camera: { position: [[0, [0, 1, 8]]] }, objects: [{ id: 'shoe', model: 'shoe', form: [[0, 0], ['50%', 1, 'smooth']], apart: [['end-1', 0], ['end', 1, 'cubic-in-out']], material: { type: 'clay', color: '#ff0000', recolor: [['beat:2', '#0000ff', 0.5]] } }], labels: [{ text: 'Foam', sub: 'Soft', object: 'shoe', part, at: 'end-0.5' }] }];
+  const c = compile(film([S('a', three('foam'))], { audio: { music: { mood: 'tech', bpm: 120 } } })), l: any = c.film.scenes[0].layers[0], o = l.objects[0];
+  assert.deepEqual(c.warnings, []); assert.equal(o.form[1][0], 2); assert.equal(o.apart[0][0], 3); assert.equal(o.material.recolor[0][0], 1); assert.equal(l.labels[0].at, 3.5); assert.ok(filmText(c.film).some((x: any) => x.text === 'Foam. Soft'));
+  assert.match(compile(film([S('a', three('engine'))])).warnings.join(), /no part "engine". It has: .*foam/);
+});
