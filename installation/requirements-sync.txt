@@ -1,0 +1,4 @@
+# Optional, local only: exact word timing (WhisperX, BSD-2-Clause) and beat tracking (librosa, ISC).
+# They need PyTorch, so they live in .venv-sync, apart from the small environment Sipic always uses.
+librosa==1.1.0
+whisperx==3.8.6

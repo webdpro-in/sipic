@@ -47,6 +47,7 @@ const kinds: Record<string, () => Promise<any>> = {
     const sp = (async () => { try { const T = await import('../voice-engine/tts.ts'); const w = await T.transcribeFile(src); const t = w.map((x) => x.word).join(' '); const real = w.filter((x) => /[\p{L}\p{N}]/u.test(x.word) && !/^[[(♪]/.test(x.word)); speech = real.length > 3 && new Set(real.map((x) => x.word.toLowerCase())).size > 3 ? { language: T.heardLanguage, text: t, words: real.length, wordsPerMinute: Math.round(real.length / Math.max(0.05, real.reduce((a, x) => a + Math.max(0, x.end - x.start), 0) / 60)), timed: w } : null; } catch (e: any) { spErr = e.message; } });
     await Promise.all([measure(src, out, (q, s) => on(q * 0.95, s)), sp()]);
     const mfile = path.join(out, 'measurements.json'), m = st.readJson<any>(mfile)!;
+    if (m.technical.audio && m.audio) { const { beatsOf } = await import('../voice-engine/sync.ts'), b = await beatsOf(src); if (b?.beats.length && b.clear > 1.5) { const cuts = m.scenes.slice(1).map((s: any) => s.start), on = cuts.filter((c: number) => b.beats.some((t) => Math.abs(t - c) < 0.09)).length; Object.assign(m.audio, { tempoBpm: b.bpm, tempoSteady: b.steady, beatTimes: b.beats, bar: b.bar, sceneChangesOnBeat: cuts.length ? +(on / cuts.length).toFixed(3) : null }); } }
     m.speech = speech; if (spErr && m.technical.audio) m.speechNote = spErr;
     if (speech) for (const s of m.scenes) { const w = speech.timed.filter((x: any) => x.start >= s.start - 0.05 && x.start < s.end); s.voiceover = w.map((x: any) => x.word).join(' ') || undefined; }
     // A narrator talks through most of a film. A few heard words are singing, a shout or a mishearing.
@@ -64,10 +65,10 @@ const kinds: Record<string, () => Promise<any>> = {
     return st.update(slug, (p) => { p.product = { ...p.product, screensAsked: !!p.product?.website, website: { ...r, files: undefined } }; return { url: r.url, title: r.title, assets: recs.map((x) => st.addAsset(p, x).id) }; });
   },
   async voice() {
-    const { narrate } = await import('../voice-engine/tts.ts'), p = st.load(slug), cut = A.cut ?? p.cut, c = st.film(p, cut), v = c.film.audio?.voice ?? {}, todo = c.film.scenes.filter((s) => s.voiceover?.text?.trim() && (!A.scenes?.length || A.scenes.includes(s.id))), made: any = {}; let n = 0;
+    const { narrate } = await import('../voice-engine/tts.ts'), { exactReady } = await import('../voice-engine/sync.ts'), p = st.load(slug), cut = A.cut ?? p.cut, c = st.film(p, cut), v = c.film.audio?.voice ?? {}, todo = c.film.scenes.filter((s) => s.voiceover?.text?.trim() && (!A.scenes?.length || A.scenes.includes(s.id))), made: any = {}; let n = 0;
     for (const s of todo) {
       on(n++ / todo.length, `Recording "${s.title}"`);
-      const o = { voice: v.voice, provider: v.provider, speed: s.voiceover!.speed ?? v.speed, pronunciations: v.pronunciations }, key = st.sha(JSON.stringify([s.voiceover!.text, o, 1])), f = st.at(slug, 'audio', 'voice', `${key}.wav`), meta = f.replace('.wav', '.json');
+      const o = { voice: v.voice, provider: v.provider, speed: s.voiceover!.speed ?? v.speed, pronunciations: v.pronunciations }, key = st.sha(JSON.stringify([s.voiceover!.text, o, exactReady() ? 2 : 1])), f = st.at(slug, 'audio', 'voice', `${key}.wav`), meta = f.replace('.wav', '.json');
       let r = fs.existsSync(f) ? st.readJson<any>(meta) : undefined; if (!r) { r = await narrate(s.voiceover!.text, o, f); r.file = rel(f); st.writeJson(meta, r); } made[s.id] = r;
     }
     return st.update(slug, (q) => {
@@ -159,7 +160,7 @@ async function render(quality: 'preview' | 'final') {
       const fd = path.join(dir, 'final'); fs.mkdirSync(fd, { recursive: true });
       const pick = s.film.scenes.flatMap((x) => (s.film.scenes.length > 9 ? [0.72] : [0.3, 0.75]).map((u) => ({ t: x.start + x.duration * u, l: `${x.id}  ${(x.start + x.duration * u).toFixed(1)}s` }))).slice(0, 24);
       await Promise.all(pick.map((q, i) => run(runtime().ffmpeg, ['-y', '-v', 'error', '-ss', (Math.max(0, Math.round(q.t * s.film.format.fps) - 0.5) / s.film.format.fps).toFixed(4), '-i', out, '-frames:v', '1', '-vf', 'format=rgb24', path.join(fd, `${i}.png`)]))); // taken from the encoded file, not the renderer; PNG keeps the colours exact, half a frame early so rounding can never land on the next picture
-      const look = await qa.matchesDesign(s, pick.map((q, i) => ({ f: Math.round(q.t * s.film.format.fps), file: path.join(fd, `${i}.png`) })), path.join(dir, 'design')); file.checks.push(look); file.ok &&= look.ok;
+      const look = await qa.matchesDesign(s, pick.map((q, i) => ({ f: Math.round(q.t * s.film.format.fps), file: path.join(fd, `${i}.png`) })), path.join(dir, 'design')); file.checks.push(look); file.ok &&= look.ok; notes.push(...await qa.pace(s, out));
       const sheets: string[] = []; for (let i = 0; i < pick.length; i += 12) { const f = path.join(dir, `sheet-${i / 12 + 1}.jpg`); await sheet(pick.slice(i, i + 12).map((q, j) => ({ file: path.join(fd, `${i + j}.png`), label: q.l })), f); sheets.push(rel(f)); }
       let subs: string[] = []; if (s.captions.length) { subs = ['srt', 'vtt'].map((e) => out.replace(/\.mp4$/, `.${e}`)); fs.writeFileSync(subs[0], srt(s.captions)); fs.writeFileSync(subs[1], srt(s.captions, true)); }
       const { filmKey } = await import('./match.ts'), rec = { id, quality, cut, key: filmKey(s.cut), version: p.version, file: rel(out), subtitles: subs.map(rel), created: new Date().toISOString(), seconds: s.film.duration, format: s.film.format, bytes: fs.statSync(out).size, verified: file.ok, checks: file.checks, notes, audio: mx.report, rendered: v.rendered, reused: v.reused, tookSeconds: Math.round((Date.now() - t0) / 1000), sheets };

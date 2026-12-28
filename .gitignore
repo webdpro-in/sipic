@@ -1,6 +1,7 @@
 # Installed or downloaded by installation/install.sh
 node_modules/
 .venv/
+.venv-sync/
 voice-engine/models/
 video-analysis/bin/
 # Private to this computer

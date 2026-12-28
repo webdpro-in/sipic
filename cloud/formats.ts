@@ -6,6 +6,8 @@ import path from 'node:path';
 import { CACHE, ROOT, runtime } from '../app/config.ts';
 process.env.SIPIC_WORKSPACE = path.join(CACHE, 'formats');
 const [, , mode, ...rest] = process.argv, { formatIds, readFormat } = await import('../app/formats.ts'), st = await import('../app/store.ts'), { tools } = await import('../app/studio.ts'), pl = await import('../renderer/pipeline.ts'), qa = await import('../app/qa.ts'), { run } = await import('../app/proc.ts'), { sheet } = await import('../app/images.ts');
+/** The moment that shows a format best, as a part of its length, where the usual one falls on a join or a close-up. */
+const POSTER: Record<string, number> = { 'built-live': 0.285, 'interface-tour': 0.93, 'desk-dive': 0.27, 'app-launch': 0.42 };
 const OUT = path.join(ROOT, 'cloud/site/formats'), tool = (n: string) => tools.find((t) => t.name === n)!;
 async function call(n: string, a: any) { let r: any = await tool(n).run(a); while (['running', 'queued'].includes(r.data?.state)) r = await tool('get_render_status').run({ project: a.project, job: r.data.job }); return r; }
 export async function build(id: string) {
@@ -32,7 +34,7 @@ if (mode === 'look') {
     if (r.data?.state === 'failed' || !f) { console.log(id, 'FAILED', r.text); process.exitCode = 1; continue; }
     const src = st.at(slug, f.file), wide = (readFormat(id).recipe!.format?.width ?? 1920) > (readFormat(id).recipe!.format?.height ?? 1080), size = wide ? 'scale=960:-2' : 'scale=540:-2', ff = runtime().ffmpeg, len = st.film(st.load(slug)).film.scenes.reduce((n, s) => n + s.duration, 0);
     await run(ff, ['-y', '-v', 'error', '-i', src, '-vf', `${size}:flags=lanczos`, '-c:v', 'libx264', '-preset', 'veryslow', '-crf', '25', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', path.join(OUT, `${id}.mp4`)]);
-    await run(ff, ['-y', '-v', 'error', '-ss', (len * 0.62).toFixed(2), '-i', src, '-frames:v', '1', '-vf', `${size}:flags=lanczos`, '-q:v', '4', path.join(OUT, `${id}.jpg`)]);
+    await run(ff, ['-y', '-v', 'error', '-ss', (len * (POSTER[id] ?? 0.62)).toFixed(2), '-i', src, '-frames:v', '1', '-vf', `${size}:flags=lanczos`, '-q:v', '4', path.join(OUT, `${id}.jpg`)]);
     console.log(id, `${len.toFixed(1)}s`, `${Math.round(fs.statSync(path.join(OUT, `${id}.mp4`)).size / 1024)} KB`);
   }
 } else throw new Error('Say look or clip');

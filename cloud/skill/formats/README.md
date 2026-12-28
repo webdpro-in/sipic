@@ -8,7 +8,7 @@ Every kind of film has a name and a file. Each file says when to use it, how to 
 |---|---|
 | [Product stage](product-stage.md) | The product forms from dust, changes colour, opens up and names its parts |
 | [Word behind](word-behind.md) | One huge word, the product standing in front of it |
-| [Built live](built-live.md) | The advert is put together in front of you, then fills the screen |
+| [Built live](built-live.md) | Eight cursors build your ad in a real editor, then it plays |
 | [Gallery walk](gallery-walk.md) | A walk through a small museum, into the last picture |
 | [Launch film](launch-film.md) | A dark stage, one light, the product rising into it |
 | [Metal macro](metal-macro.md) | Hardware in the dark, light along the edge |
@@ -19,6 +19,7 @@ Every kind of film has a name and a file. Each file says when to use it, how to 
 
 | Format | In one line |
 |---|---|
+| [App launch](app-launch.md) | A word opens into a button, a phone close to the lens, one press |
 | [App in a room](app-room.md) | A phone standing in a small, friendly toy world |
 | [Into the screen](desk-dive.md) | One camera move from a real desk into the software |
 | [Dream interface](dream-interface.md) | A glass screen floating in a soft, painted 3D sky |

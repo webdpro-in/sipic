@@ -59,6 +59,10 @@ export function align(a: BeatM[], b: BeatM[]): Pair[] {
   }
   const out: Pair[] = []; let i = n, j = m; while (i || j) { const p = from[i][j]!; out.push(p); i -= p.a.length; j -= p.b.length; } return out.reverse();
 }
+export type Move = { start: number; end: number; duration: number; strength: number; curve: string | null };
+const family = (c: string | null) => (!c ? '' : /in-out|cinematic|smooth/.test(c) ? 'both' : /^(ease-in|expo-in|accelerate|crash-out)$/.test(c) ? 'leaves' : c === 'linear' ? 'even' : 'lands');
+/** The moves that carry a beat: the strongest six, in order. */
+const movesIn = (e: Move[], a: number, b: number) => e.filter((m) => m.start >= a - 0.05 && m.start < b - 0.05).sort((x, y) => y.strength - x.strength).slice(0, 6).sort((x, y) => x.start - y.start);
 const line = (b: BeatM) => `${b.length.toFixed(1)}s, ${b.subject}, ${b.layout}, ${b.camera.join(' and ')}, ${b.angle > 2 ? `${Math.round(b.angle)}° angle, ` : ''}moving ${pc(b.motionShare)}, then ${b.join}`;
 /** How much of a film uses a finishing touch: time on screen times strength. A join is counted per scene change instead. */
 export function useOf(name: string, film: FilmT) {
@@ -87,6 +91,21 @@ export function compareFilms(ref: any, mine: any, film: FilmT, o: { effects?: Ef
   const lit: { a: BeatM; b: BeatM; r: ReturnType<typeof finishScore> }[] = pairs.filter((p) => p.a.length && p.b.length).map((p) => { const a = A[p.a[0]], b = p.b.map((i) => B[i]).sort((x, y) => y.length - x.length)[0]; return a.finish && b.finish ? { a, b, r: finishScore(a.finish, b.finish) } : null; }).filter((x) => x !== null);
   const bs = den ? got / den : 0; parts.push({ name: 'Beat by beat', score: bs, weight: BW, detail: `${A.length} reference beats, ${B.length} film beats, ${beats.filter((b) => b.film === null).length} unanswered, ${extra.length} extra` });
   if (extra.length) diffs.push({ lost: (BW * WB) / den, where: `film beats ${extra.map((b) => b.n).join(', ')}`, scene: sceneAt(extra[0]), what: `${extra.length} beat(s) have no partner in the reference.`, fix: 'Cut them, or fold them into their neighbours.' });
+  /* move by move: when each one starts, how long it takes and how it lands */
+  const E = ref.events as Move[] | undefined, F = mine.events as Move[] | undefined;
+  if (E?.length && F) {
+    let sum = 0, tot = 0, n = 0, close = 0; const late: Diff[] = [];
+    for (const p of pairs) {
+      if (!p.a.length || !p.b.length) continue; const a = (ref.beats as BeatM[])[(A[p.a[0]].n - 1) % ref.beats.length], b0 = B[p.b[0]], b1 = B[p.b.at(-1)!], r = movesIn(E, a.start, a.end), m = movesIn(F, b0.start, b1.end), used = new Set<number>(); let worst: [number, Move, Move | undefined] | undefined;
+      for (const e of r) {
+        const at = e.start - a.start, k = m.map((q, i) => [Math.abs(q.start - b0.start - at), i] as const).filter(([d, i]) => !used.has(i) && d < 0.6).sort((x, y) => x[0] - y[0])[0], q = k ? m[k[1]] : undefined; if (k) used.add(k[1]);
+        const s = q ? 0.5 * cl(1 - (k[0] - 0.08) / 0.4) + 0.3 * cl(1 - (Math.abs(q.duration - e.duration) - 0.08) / Math.max(0.35, e.duration)) + 0.2 * (family(q.curve) === family(e.curve) ? 1 : 0.4) : 0, wt = Math.sqrt(e.strength); sum += s * wt; tot += wt; n++; if (q && k[0] <= 0.08) close++;
+        if (!worst || (1 - s) * wt > worst[0]) worst = [(1 - s) * wt, e, q];
+      }
+      if (worst && worst[0] > 0.5) { const [lost, e, q] = worst, at = e.start - a.start, sc = sceneAt(b0), spot = b0.start + at - (spans.find((x) => x.id === sc)?.a ?? 0), how = `${e.duration.toFixed(2)}s with ease ${e.curve ?? 'soft-land'}`; late.push({ lost, where: `a move in reference beat ${a.n} (${e.start.toFixed(2)}s)`, scene: sc, what: q ? `The answering move starts ${Math.abs(q.start - b0.start - at).toFixed(2)}s ${q.start - b0.start > at ? 'late' : 'early'}, takes ${q.duration.toFixed(2)}s instead of ${e.duration.toFixed(2)}s, and runs on ${q.curve ?? 'another curve'} instead of ${e.curve ?? 'a soft landing'}.` : 'Nothing in the film answers this move.', fix: `Start a move at ${Math.max(0, spot).toFixed(2)}s in this scene, ${how}.` }); }
+    }
+    if (tot) { const MW = 8; parts.push({ name: 'Move by move', score: sum / tot, weight: MW, detail: `${n} reference moves, ${close} answered within 0.08s` }); const all = late.reduce((x, d) => x + d.lost, 0); for (const d of late) diffs.push({ ...d, lost: (MW * (1 - sum / tot) * d.lost) / all }); }
+  }
   /* finishing touches: how much, not whether */
   const fx = o.effects ?? [], known = fx.filter((e) => EFFECTS[typeof e === 'string' ? e : e.name]), EW = known.length ? 14 : 0; let es = 0; const tot = A.reduce((x, b) => x + b.length, 0);
   for (const e of known) {

@@ -17,6 +17,9 @@ say "2/6 Preparing the analysis environment"; [ -x .venv/bin/python ] || "$PY" -
 say "3/6 Building the text reader"; mkdir -p video-analysis/bin; swiftc -O video-analysis/vision.swift -o video-analysis/bin/vision
 say "4/6 Recording tool locations"; mkdir -p config; printf '{"node":"%s","ffmpeg":"%s","ffprobe":"%s"}\n' "$NODE" "$FFMPEG" "$FFPROBE" > config/runtime.json
 say "5/6 Fetching the render browser and local voice models (about 600 MB the first time)"; "$NODE" installation/fetch.ts
+# Exact word and beat timing needs PyTorch (about 2 GB), so it is a choice: installation/install.sh --exact
+if [ "${1:-}" = --exact ]; then say "Installing exact word and beat timing"; [ -x .venv-sync/bin/python ] || "$PY" -m venv .venv-sync; .venv-sync/bin/pip install -q --disable-pip-version-check -r installation/requirements-sync.txt
+  mkdir -p voice-engine/models/align; .venv-sync/bin/python -I -c 'import sys,torchaudio;torchaudio.pipelines.WAV2VEC2_ASR_BASE_960H.get_model(dl_kwargs={"model_dir":sys.argv[1]})' "$PWD/voice-engine/models/align"; touch .venv-sync/ready; fi
 say "6/6 Building the Claude extension"; "$NODE" integrations/claude/build.ts
 "$NODE" installation/doctor.ts
 say "Now connect Claude: open integrations/claude/sipic.mcpb and choose Install."

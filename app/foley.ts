@@ -16,6 +16,7 @@ export function foley(film: Compiled): Cue[] {
       const at = Math.max(t0, l.at ?? 0), x = typeof l.x === 'number' ? dx + l.x : undefined, e = l.enter, wide = typeof l.w === 'number' && l.w >= W * 0.85;
       for (const c of l.type === 'cursor' ? l.clicks ?? [] : []) add(c.at, 'click', -5, x);
       for (const c of l.type === 'screen' ? l.cursor ?? [] : []) if (c.click) add(c.at, 'click', -5);
+      if (l.type === 'editor') { for (const c of l.clips) { const px = W * (0.1 + 0.8 * c.from); if (c.cuts > 1) run(c.at, c.over ?? 0.4, Math.min(c.cuts, 14), 'tick', -9, 1); else if (c.who) add(c.at, c.on ? 'pop' : 'click', c.on ? -6 : -8, px); } const o = l.open?.findIndex((q: any) => q[1] > 0) ?? -1; if (o > 0) add((l.open[o - 1][0] + l.open[o][0]) / 2, 'whoosh-low', -9); }
       if (l.decorative) return;
       if (l.type === 'text' && e?.type === 'type') { const n = [...String(l.text).replace(/\s/g, '')].length, len = e.duration ?? Math.max(0.3, n * 0.05); run(at, len, Math.min(n, Math.floor(len / 0.052), 60), 'type', -4, 1); }
       else if (l.type === 'number' || l.type === 'chart') { const len = l.duration ?? 1.2; run(at, len, Math.min(18, Math.round(len * 12)), 'tick', -6, 1.7); }

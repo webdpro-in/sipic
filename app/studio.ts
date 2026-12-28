@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { CLOUD, ROOT, runtime, settings } from './config.ts';
-import { compile } from './compile.ts';
+import { songOf, compile } from './compile.ts';
 import { EFFECTS, evidence, filmNotes, fmt, scriptNotes, themeNotes, words, type Note } from './director.ts';
 import { PASS, planErrors, ROUNDS, goRound, wantedLength } from './match.ts';
 import { FONTS, nearest } from './fonts.ts';
@@ -150,6 +150,7 @@ export async function importAsset(slug: string, file: string, o: { name?: string
   const rec: any = { kind, file: rel, name, id: o.id, role: o.role, description: o.description, hash, source: o.source ?? { type: 'supplied by the user' } };
   if (kind === 'image' || kind === 'svg') { const s = await size(dst).catch(() => { fs.rmSync(dst); throw new UserError(`${name} is not a readable image`); }); Object.assign(rec, { w: s.w, h: s.h, palette: await palette(dst).catch(() => []) }); if (kind === 'image' && fs.existsSync(runtime().vision)) rec.text = JSON.parse((await run(runtime().vision, ['ocr', dst])).out)[0]?.lines.map((l: any) => l.text).join(' ').slice(0, 1500); }
   if (kind === 'video' || kind === 'audio') { const j = JSON.parse((await run(runtime().ffprobe, ['-v', 'error', ...MEDIA, '-show_streams', '-show_format', '-of', 'json', dst]).catch(() => { fs.rmSync(dst, { force: true }); throw new UserError(`${name} is not a readable media file`); })).out), v = j.streams.find((x: any) => x.codec_type === 'video'); Object.assign(rec, { duration: Number(j.format.duration), w: v?.width, h: v?.height }); }
+  if (kind === 'audio' && rec.duration > 4) { const { beatsOf } = await import('../voice-engine/sync.ts'), b = await beatsOf(dst); if (b && b.beats.length > 7 && b.clear > 1.5) Object.assign(rec, { beats: b.beats, bpm: b.bpm, bar: b.bar }); }
   if (kind === 'font') rec.family = o.id ?? path.parse(name).name.replace(/[-_](regular|bold|medium|light|semibold|variable.*|vf|\[.*\])$/i, '').replace(/[-_]/g, ' ');
   return { asset: await st.update(slug, (p) => st.addAsset(p, rec)) };
 }
@@ -253,7 +254,7 @@ async function commitFilm(slug: string, cutName: string | undefined, label: stri
     const c = st.film(p, cutName), before = structuredClone(c.film); f(c, p);
     const r = Film.safeParse(c.film); if (!r.success) throw new UserError(`Nothing was changed:\n${explain(r.error)}`);
     const notes = [...themeNotes(p, c.film.theme), ...filmNotes(p, c.film)], err = notes.filter((n) => n.level === 'error' && !n.final); if (err.length) throw new UserError(`Nothing was changed:\n${fmt(err)}`);
-    const ch = st.changedScenes(before, c.film), comp = compile(c.film, c.voice);
+    const ch = st.changedScenes(before, c.film), comp = compile(c.film, c.voice, songOf(p, c.film));
     if (!ch.length && JSON.stringify(before) === JSON.stringify(c.film)) return { v: p.version, ch, notes, warnings: comp.warnings, total: comp.film.duration, same: true };
     return { v: st.commit(p, label, tn, ch), ch, notes, warnings: comp.warnings, total: comp.film.duration, same: false };
   });

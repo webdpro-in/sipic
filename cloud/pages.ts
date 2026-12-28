@@ -15,10 +15,10 @@ function layout({ title, body, user, desc, cls = '', bare, index }: O) {
 
 /* ---------- home ---------- */
 /** The scenes of film.mp4, with their lengths in seconds. */
-const SCENES: [string, number][] = [['A film you love', 1.97], ['One box', 6.4], ['Your film', 5.9], ['It studies', 5.4], ['It builds', 6.9], ['Any kind', 6.4], ['The library', 4.93], ['Just ask', 4.43], ['Sipic', 6.9]];
+const SCENES: [string, number][] = [['A film you love', 1.97], ['One box', 6.4], ['Your film', 5.9], ['It studies', 5.4], ['It builds', 6.9], ['Any kind', 6.4], ['The library', 4.93], ['Just ask', 4.43], ['Sipic', 6.4]];
 const VOICES = [['heart', 'Heart', 'American', 'Warm and close'], ['michael', 'Michael', 'American', 'Steady explainer'], ['emma', 'Emma', 'British', 'Composed, premium'], ['george', 'George', 'British', 'Documentary'], ['ananya', 'Ananya', 'Indian English', 'Clear, professional'], ['arjun', 'Arjun', 'Indian English', 'Confident']];
 const steps = (list: string[]) => `<ol class="steps">${list.map((x) => `<li><span>${x}</span></li>`).join('')}</ol>`;
-const FIRST = ['product-stage', 'word-behind', 'gallery-walk', 'built-live', 'studio-product', 'app-room', 'explainer'];
+const FIRST = ['built-live', 'product-stage', 'app-launch', 'word-behind', 'gallery-walk', 'interface-tour', 'studio-product'];
 const loop = (id: string, label = '') => `<video muted loop playsinline preload="none" poster="/formats/${id}.jpg" data-src="/formats/${id}.mp4"${label ? ` aria-label="${e(label)}"` : ' aria-hidden="true" tabindex="-1"'}></video>`;
 const part = (f: FormatDoc, h: string) => new RegExp(`\\*\\*${h}:\\*\\* (.*)`).exec(f.text)?.[1] ?? '';
 const beats = (f: FormatDoc) => (/## The beats\n\n([\s\S]*?)\n\n/.exec(f.text)?.[1] ?? '').split('\n').slice(2).map((r) => r.split('|').slice(1, -1).map((c) => c.trim()));

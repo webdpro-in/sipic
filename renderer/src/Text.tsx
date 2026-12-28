@@ -1,5 +1,6 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { animState, clamp, color, fontCss, fxStyle, letterPaint, orderDelay, role, sample, shineAt, useFilm } from './ctx.tsx';
+import { Img } from 'remotion';
+import { animState, clamp, color, fill, fontCss, fxStyle, letterPaint, orderDelay, role, sample, shineAt, useFilm } from './ctx.tsx';
 import { ease } from '../../app/easing.ts';
 
 type Seg = { t: string; em: boolean };
@@ -71,7 +72,7 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
   const run = split === 'none' && !!l.fill && !sh && !l.outline && !lines.flat().some((w) => w.em);
   const inner = (s: Seg, k: React.Key, body: React.ReactNode, word = 0) => { const p = split === 'chars' || run ? undefined : paintOf(s.em); return <span key={k} style={{ ...(s.em ? emStyle : {}), ...(s.em && em.fill ? { color: sample(em.fill, theme, 0.35) } : {}), ...(p ? letterPaint(p, theme, sh ? { x: sh.p * 1.8 - 0.4 - word * 0.22, c: sh.c } : undefined) : {}) }}>{body}</span>; };
   const charTint = (e: boolean, i: number) => { const p = paintOf(e); if (!p) return undefined; const u = (i + 0.5) / Math.max(1, total), c = sample(p, theme, u), k = sh ? clamp(1 - Math.abs(sh.p * 1.6 - 0.3 - u) / 0.2) : 0; return k > 0.01 ? `color-mix(in srgb, ${sh!.c} ${(k * 100).toFixed(1)}%, ${c})` : c; };
-  let wi = 0, ci = 0;
+  let wi = 0, ci = 0; const seen: Record<string, number> = {};
   const renderWord = (w: Word, k: number) => {
     const idx = split === 'lines' ? rows[wi] ?? 0 : wi;
     wi++;
@@ -91,6 +92,8 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
         body = <span style={{ display: 'inline-block', ...fxStyle(f), ...(f.unitShift ? { transform: `translateY(${f.unitShift * parseFloat(String(base.lineHeight))}em)` } : {}) }}>{segs}</span>;
       }
     }
+    const plainWord = w.segs.map((s) => s.t).join(''), said = plainWord.replace(/[^\p{L}\p{N}'’&-]/gu, ''), nth = (seen[said] = (seen[said] ?? 0) + 1), chip = l.chips?.find((c: any) => { const [q, n] = c.word.split('#'); return q === said && Number(n ?? 1) === nth; });
+    if (chip) return <Chip key={k} c={chip} t={t} at={chip.at ?? l.at ?? 0} tail={plainWord.slice(plainWord.indexOf(said) + said.length)} said={said} base={base} clip={masked && split !== 'chars' ? MASK : undefined}>{body}</Chip>;
     const mark = w.em && hasMark ? <Mark kind={em.mark} p={markP} c={color(em.markColor ?? 'accent', theme)} /> : null;
     return <span key={k} data-w="" style={{ display: 'inline-block', position: 'relative', whiteSpace: 'pre', clipPath: masked && split !== 'chars' && !mark ? MASK : undefined }}>
       {em.mark === 'highlight' ? mark : null}<span style={{ position: 'relative' }}>{body}</span>{em.mark !== 'highlight' ? mark : null}
@@ -103,6 +106,21 @@ export const TextLayer: React.FC<{ l: any; t: number; until?: number }> = ({ l, 
       {l.outline ? <Outline id={l.id} w={l.outline} c={String(base.color)}>{body}</Outline> : body}
     </div>
   );
+};
+/** A word that opens into a piece of interface while the sentence makes room for it. */
+const Chip: React.FC<{ c: any; t: number; at: number; tail: string; said: string; base: React.CSSProperties; clip?: string; children: React.ReactNode }> = ({ c, t, at, tail, said, base, clip, children }) => {
+  const { film: { theme }, assets, icons } = useFilm(), r = useRef<HTMLSpanElement>(null), o = useRef<HTMLSpanElement>(null), [m, setM] = useState([0, 0]);
+  useLayoutEffect(() => { const a = r.current?.offsetWidth ?? 0, b = o.current?.offsetWidth ?? 0; if (a !== m[0] || b !== m[1]) setM([a, b]); });
+  const D = c.duration ?? 0.42, u = clamp((t - at) / D), p = ease('snap-settle')(u), g = ease('pop-over')(u), hit = c.press === undefined ? 0 : t < c.press ? 0 : t < c.press + 0.09 ? (t - c.press) / 0.09 : Math.exp(-(t - c.press - 0.09) / 0.12), as = c.image ? assets[c.image] : undefined, swap = !!(c.text || as), ink = color(c.color, theme, theme.colors.background), size = parseFloat(String(base.fontSize)) || 48;
+  const pad = as ? 0 : 0.34, w = as ? (c.w ?? 1.4) * size : 0, out = swap ? clamp(p * 2.2) : 0;
+  const width = !m[0] ? undefined : `calc(${(1 - p) * m[0] + p * (as ? w : swap ? m[1] : m[0])}px + ${(2 * pad + (c.icon ? 0.86 : 0)) * p}em)`;
+  return <span data-w="" data-chip={u > 0 ? String(as ? '' : ink) : undefined} style={{ display: 'inline-block', position: 'relative', whiteSpace: 'pre', clipPath: u > 0 ? undefined : clip, width: u > 0 ? width : undefined, margin: u > 0 ? `0 ${0.1 * p}em` : undefined, transform: hit ? `scale(${1 - 0.07 * hit})` : undefined }}>
+    {u > 0 ? <span style={{ position: 'absolute', inset: '-0.05em 0', borderRadius: `${c.radius ?? 0.36}em`, overflow: 'hidden', opacity: clamp(p * 3), transform: `scale(${0.88 + 0.12 * g})`, background: as ? undefined : fill(c.fill ?? 'accent', theme), boxShadow: as ? undefined : `inset 0 0.035em 0 rgba(255,255,255,.34), inset 0 -0.03em 0 rgba(0,0,0,.14), 0 0.1em 0.3em -0.06em rgba(0,0,0,.35)${c.stroke ? `, inset 0 0 0 0.03em ${color(c.stroke, theme)}` : ''}`, filter: hit ? `brightness(${1 + 0.18 * hit})` : undefined }}>{as ? <Img src={as.url} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}</span> : null}
+    {c.icon && u > 0 ? <svg viewBox="0 0 24 24" fill="none" stroke={ink} strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round" style={{ position: 'absolute', left: `${pad * 0.86}em`, top: '50%', width: '0.7em', height: '0.7em', opacity: clamp(p * 1.6 - 0.4), transform: `translateY(-50%) scale(${0.4 + 0.6 * g})` }} dangerouslySetInnerHTML={{ __html: icons[c.icon] }} /> : null}
+    <span ref={r} style={{ position: 'relative', display: 'inline-block', opacity: 1 - out, left: swap ? 0 : `${(pad + (c.icon ? 0.86 : 0)) * p}em`, color: u > 0 && !swap ? `color-mix(in oklab, ${ink} ${clamp(p * 1.4) * 100}%, currentColor)` : undefined }}>{u > 0 ? said : children}</span>
+    {c.text ? <span ref={o} style={{ position: 'absolute', left: `${(pad + (c.icon ? 0.86 : 0)) * p}em`, top: 0, whiteSpace: 'pre', color: ink, opacity: u > 0 ? clamp(p * 2 - 0.7) : 0 }}>{c.text}</span> : null}
+    {u > 0 && tail ? <span style={{ position: 'absolute', left: '100%', top: 0 }}>{tail}</span> : null}
+  </span>;
 };
 /** The rim of the finished letters. A plain stroke would also show the overlaps inside variable fonts. */
 const Outline: React.FC<{ id: string; w: number; c: string; children: React.ReactNode }> = ({ id, w, c, children }) => { const f = `rim-${id}`, r = Math.max(1, w / 2); return <><svg width="0" height="0" style={{ position: 'absolute' }}><filter id={f} x="-10%" y="-20%" width="120%" height="140%" colorInterpolationFilters="sRGB"><feMorphology in="SourceAlpha" operator="dilate" radius={r} result="a" /><feMorphology in="SourceAlpha" operator="erode" radius={Math.max(0.5, w - r)} result="b" /><feComposite in="a" in2="b" operator="out" result="r" /><feFlood floodColor={c} /><feComposite in2="r" operator="in" /></filter></svg><div style={{ filter: `url(#${f})` }}>{children}</div></>; };

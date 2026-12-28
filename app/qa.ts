@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import sharp from 'sharp';
-import { runtime } from './config.ts';
+import { ROOT, runtime } from './config.ts';
 import { run } from './proc.ts';
 import { walk } from './schema.ts';
 import { evidence, filmNotes, lengthNotes, themeNotes, words, type Note } from './director.ts';
@@ -15,7 +15,7 @@ export async function spelling(texts: { where: string; text: string }[], allow: 
   const bad = JSON.parse((await run(vision, ['spell', 'en'], { input: joined })).out) as { word: string; guesses: string[] }[];
   return [...new Map(bad.map((b) => [b.word, b])).values()].filter((b) => !ok.has(b.word.toLowerCase()) && !/\d/.test(b.word) && !/^[A-Z]{2,6}s?$/.test(b.word) && b.word.length > 2).map((b) => ({ level: 'warning' as const, where: texts.find((t) => t.text.includes(b.word))?.where ?? 'text', message: `Possible misspelling "${b.word}"${b.guesses.length ? ` (did you mean ${b.guesses.join(' / ')}?)` : ''}` }));
 }
-export function filmText(film: any) { const out: { where: string; text: string }[] = []; for (const s of film.scenes) { walk(s.layers, (l) => { if (l.text) out.push({ where: `scene ${s.id}, layer ${l.id}`, text: l.text }); l.swap?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.text })); l.data?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.label })); if (l.type === 'three') l.labels?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.sub ? `${x.text}. ${x.sub}` : x.text })); }); if (s.voiceover?.text) out.push({ where: `scene ${s.id}, voiceover`, text: s.voiceover.text.replace(/\[pause[^\]]*\]/gi, ' ') }); } return out; }
+export function filmText(film: any) { const out: { where: string; text: string }[] = []; for (const s of film.scenes) { walk(s.layers, (l) => { if (l.text) out.push({ where: `scene ${s.id}, layer ${l.id}`, text: l.text }); l.swap?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.text })); l.data?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.label })); if (l.type === 'three') l.labels?.forEach((x: any) => out.push({ where: `scene ${s.id}, layer ${l.id}`, text: x.sub ? `${x.text}. ${x.sub}` : x.text })); }); walk(s.layers, (l) => { if (l.type !== 'ui') return; const dig = (v: any, k = ''): void => { if (Array.isArray(v)) v.forEach((x) => dig(x, k)); else if (v && typeof v === 'object') Object.entries(v).forEach(([n, x]) => dig(x, n)); else if (typeof v === 'string' && /^(title|sub|text|label|note|more|tag|items|labels|columns|rows|brand|placeholder)$/.test(k) && /[a-z]{3}/i.test(v)) out.push({ where: `scene ${s.id}, layer ${l.id}`, text: v }); }; dig([l.blocks, l.sidebar]); }); if (s.voiceover?.text) out.push({ where: `scene ${s.id}, voiceover`, text: s.voiceover.text.replace(/\[pause[^\]]*\]/gi, ' ') }); } return out; }
 
 /** Renders each scene at the moments its text has settled and checks what is really on screen. */
 export async function layoutCheck(s: Session, dir: string, only?: string[]): Promise<{ notes: Note[]; frames: { frame: number; file: string; scene: string }[] }> {
@@ -33,7 +33,7 @@ export async function layoutCheck(s: Session, dir: string, only?: string[]): Pro
       if (x.seen < 0.88 && !x.flags.includes('o')) { const n = (covered.get(x.q + x.text) ?? 0) + 1; covered.set(x.q + x.text, n); if (n === 2) say('error', where, `"${x.text.slice(0, 40)}" stays partly hidden behind another layer (${Math.round(x.seen * 100)}% visible)`); }
       if (!inside(x.box)) outside.push({ key: x.q + x.text, frame: f.frame, where, message: `"${x.text.slice(0, 40)}" runs outside the frame (${a},${b} to ${c},${d} in ${W}x${H})` });
       else if (Math.min(a, W - c) < W * 0.025 || Math.min(b, H - d) < H * 0.025) say('advice', where, `"${x.text.slice(0, 40)}" sits very close to the frame edge`);
-      const col = parseColor(x.color); if (col) { const q = await measuredContrast(f.file, x.box.map((v) => v * k), col, Math.max(1, Math.round((d - b) / (x.size * 1.15)))), big = x.size > Math.min(W, H) * 0.045; if (q !== undefined && q < (big ? 2.2 : 3)) say(q < 1.6 ? 'error' : 'warning', where, `"${x.text.slice(0, 40)}" has low contrast against what is behind it (${q}:1)`); }
+      for (const part of x.parts ?? [{ box: x.box, color: undefined }]) { const col = parseColor(part.color ?? x.color); if (!col) continue; const q = await measuredContrast(f.file, part.box.map((v) => v * k), col, x.parts ? 1 : Math.max(1, Math.round((d - b) / (x.size * 1.15)))), big = x.size > Math.min(W, H) * 0.045; if (q !== undefined && q < (big ? 2.2 : 3)) say(q < 1.6 ? 'error' : 'warning', where, `"${x.text.slice(0, 40)}" has low contrast against what is behind it (${q}:1)`); }
     }
     for (let i = 0; i < vis.length; i++) for (let j = i + 1; j < vis.length; j++) { const p = vis[i], q = vis[j]; if (/[od]/.test(p.flags + q.flags) || Math.min(p.seen, q.seen) < 0.6) continue; const m = 0.12 * Math.min(p.size, q.size), w = Math.min(p.box[2], q.box[2]) - Math.max(p.box[0], q.box[0]), h = Math.min(p.box[3], q.box[3]) - Math.max(p.box[1], q.box[1]); if (w > m && h > m * 1.6) say('error', `${p.q.replace('/', ', layer ')} at ${t}s`, `"${p.text.slice(0, 30)}" overlaps "${q.text.slice(0, 30)}" (layer ${q.q.split('/')[1]})`); }
   }
@@ -78,6 +78,14 @@ export async function verifyFile(file: string, e: { width: number; height: numbe
   return { ok: checks.every((x) => x.ok), checks };
 }
 
+/** Where the finished film rests too long. Advice, never a stop: a held breath can be the point. */
+export async function pace(s: Session, file: string): Promise<Note[]> {
+  const f = s.film, r = JSON.parse((await run(runtime().python, ['-I', path.join(ROOT, 'video-analysis/pace.py'), runtime().ffmpeg, file, String(f.format.width), String(f.format.height)])).out), n: Note[] = [], sc = (t: number) => f.scenes.find((x) => t >= x.start && t < x.start + x.duration)?.id ?? f.scenes.at(-1)?.id;
+  for (const [a, b] of r.still as [number, number][]) if (b - a >= 0.8) n.push({ level: 'advice', where: `scene ${sc((a + b) / 2)}`, message: `Nothing moves from ${a.toFixed(1)} to ${b.toFixed(1)}s. Shorten the hold, bring the next thing in sooner, or keep the camera or the object drifting` });
+  if (r.tail > 1.6) n.push({ level: 'advice', where: `scene ${f.scenes.at(-1)?.id}`, message: `The end stands still for ${r.tail.toFixed(1)}s. 0.6 to 1.4s after the last move is enough` });
+  if (r.moving < 0.6 && f.duration > 6) n.push({ level: 'advice', where: 'pace', message: `The picture moves for only ${Math.round(r.moving * 100)}% of the film; overlap the moves so one starts before the last has settled` });
+  return n;
+}
 /** Compare frames decoded from the encoded file with the design, so a colour shift or wrong picture cannot pass. */
 export async function matchesDesign(s: Session, shots: { f: number; file: string }[], dir: string): Promise<{ name: string; ok: boolean; detail: string }> {
   const step = Math.max(1, Math.floor(shots.length / 4)), pick = shots.filter((_, i) => i % step === 0).slice(0, 5), want = await stills(s, pick.map((x) => x.f), (f) => path.join(dir, `d${f}.png`), { width: 960 }); let worst = 0, shift = 0, at = 0;

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { bundle } from '@remotion/bundler';
 import { openBrowser, renderMedia, renderStill, selectComposition, ensureBrowser } from '@remotion/renderer';
 import { CACHE, ROOT, runtime } from '../app/config.ts';
-import { compile, type Compiled } from '../app/compile.ts';
+import { compile, songOf, type Compiled } from '../app/compile.ts';
 import { walk } from '../app/schema.ts';
 import { at, film as getCut, sha, type Project } from '../app/store.ts';
 import { within } from '../app/security.ts';
@@ -75,9 +75,9 @@ export function captionsOf(film: Compiled, voice: any) {
 }
 export function buildProps(p: Project, cutName?: string) {
   const cut = getCut(p, cutName);
-  const { film, warnings } = compile(cut.film, cut.voice);
+  const { film, warnings } = compile(cut.film, cut.voice, songOf(p, cut.film));
   const ids = new Set<string>(), icons: Record<string, string> = {};
-  const see = (l: any) => { for (const k of [l.asset, ...(l.objects ?? []).flatMap((o: any) => [o.material?.texture, ...(o.material?.swap ?? []).map((q: any) => q[1])])]) if (k) ids.add(k); if (l.type === 'icon') { const s = icon(l.name); if (!s) throw new Error(`Unknown icon "${l.name}" in layer ${l.id}`); icons[l.name] = s; } };
+  const use = (n: string) => { const s = icon(n); if (!s) throw new Error(`Unknown icon "${n}"`); icons[n] = s; }, see = (l: any) => { for (const k of [l.asset, ...(l.objects ?? []).flatMap((o: any) => [o.material?.texture, ...(o.material?.swap ?? []).map((q: any) => q[1])])]) if (k) ids.add(k); if (l.type === 'editor') for (const q of l.shots ?? []) { if (q.image) ids.add(q.image); if (q.icon) use(q.icon); } if (l.type === 'ui') { const dig = (v: any, name = '') => { if (Array.isArray(v)) v.forEach((x) => dig(x, name)); else if (v && typeof v === 'object') Object.entries(v).forEach(([n, x]) => dig(x, n)); else if (typeof v === 'string') { if (name === 'image') ids.add(v); else if (['icon', 'sendIcon', 'actions', 'tools'].includes(name)) use(v); } }; dig([l.blocks, l.sidebar]); (l.tabs?.items ?? []).forEach(use); if (JSON.stringify(l.blocks).includes('"input"')) use('arrow-up'); } for (const c of l.chips ?? []) { if (c.image) ids.add(c.image); if (c.icon) { const s = icon(c.icon); if (!s) throw new Error(`Unknown icon "${c.icon}" in layer ${l.id}`); icons[c.icon] = s; } } if (l.type === 'icon') { const s = icon(l.name); if (!s) throw new Error(`Unknown icon "${l.name}" in layer ${l.id}`); icons[l.name] = s; } };
   film.scenes.forEach((s) => walk(s.layers, see)); walk(film.overlays, see);
   p.assets.filter((a) => a.kind === 'font').forEach((a) => ids.add(a.id));
   const used = [...ids].map((id) => { const a = p.assets.find((x) => x.id === id); if (!a) throw new Error(`The film uses asset "${id}", which is not in the project`); const f = at(p.slug, a.file); if (!fs.existsSync(f)) throw new Error(`Asset file is missing: ${a.file}`); return a; });
@@ -96,7 +96,7 @@ export async function session(p: Project, cutName: string | undefined, log: (s: 
   const composition = await selectComposition({ serveUrl, id: 'film', inputProps, puppeteerInstance: browser, chromiumOptions, logLevel: 'error' });
   return { ...b, serveUrl, browser, chromiumOptions, inputProps, composition, close: async () => { srv.close(); await browser.close({ silent: true } as any).catch(() => {}); } };
 }
-export type ProbeItem = { q: string; flags: string; text: string; box: number[]; opacity: number; seen: number; color: string; size: number; weight: string; over: number };
+export type ProbeItem = { q: string; flags: string; text: string; box: number[]; opacity: number; seen: number; color: string; size: number; weight: string; over: number; parts?: { box: number[]; color?: string }[] };
 /** Render single frames. With probe, also report where every text layer really landed. */
 export async function stills(s: Session, frames: number[], outFor: (f: number) => string, o: { width?: number; probe?: boolean } = {}) {
   const res: { frame: number; file: string; probe?: ProbeItem[] }[] = [], q = [...new Set(frames.map((f) => Math.min(s.film.frames - 1, Math.max(0, Math.round(f)))))];

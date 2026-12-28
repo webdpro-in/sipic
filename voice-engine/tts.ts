@@ -6,6 +6,7 @@ import { CLOUD, ROOT, runtime, settings } from '../app/config.ts';
 import { UserError } from '../app/security.ts';
 import { norm, type Word } from '../app/compile.ts';
 import { run } from '../app/proc.ts';
+import { exactWords } from './sync.ts';
 import { secret } from './secrets.ts';
 
 const MODELS = path.join(ROOT, 'voice-engine/models');
@@ -147,7 +148,7 @@ export function align(script: string[], heard: Word[], dur: number): { words: Wo
   }
   return { words: words.map((w) => ({ word: w.word, start: +w.start.toFixed(3), end: +Math.min(dur, w.end).toFixed(3) })), match: n ? ok / n : 1 };
 }
-export type Spoken = { file: string; duration: number; words: Word[]; match: number };
+export type Spoken = { file: string; duration: number; words: Word[]; match: number; exact?: boolean };
 /** One scene of narration. "[pause 0.6]" inserts silence; sentences are spoken separately so pacing stays natural. */
 export async function narrate(text: string, o: { voice?: string; provider?: string; speed?: number; pronunciations?: Record<string, string> }, out: string): Promise<Spoken> {
   const v = voice(o.voice, o.provider), SR = 24000, bits: { t?: string; gap?: number }[] = [];
@@ -158,12 +159,13 @@ export async function narrate(text: string, o: { voice?: string; provider?: stri
     s.map((x) => x.trim()).filter((x) => /[\p{L}\p{N}]/u.test(x)).forEach((x, i) => { if (i) bits.push({ gap: 0.26 }); bits.push({ t: x }); });
   }
   fs.mkdirSync(path.dirname(out), { recursive: true });
-  const buf: Float32Array[] = [], words: Word[] = []; let t = 0, wsum = 0, wn = 0;
+  const buf: Float32Array[] = [], words: Word[] = []; let t = 0, wsum = 0, wn = 0, exact = 0, said = 0;
   for (const b of bits) {
     if (b.gap) { buf.push(new Float32Array(Math.round(b.gap * SR))); t += b.gap; continue; }
     const f = `${out}.part.wav`;
     await speak(v, normalise(b.t!, o.pronunciations), o.speed ?? 1, f);
-    const x = await pcm(f, SR), sc = b.t!.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)), a = align(sc, await transcribe(await pcm(f), v.native === 'Lekha' ? 'hi' : 'en'), x.length / SR);
+    const x = await pcm(f, SR), sc = b.t!.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)), lo = await pcm(f), lang = v.native === 'Lekha' ? 'hi' : 'en', a = align(sc, await transcribe(lo, lang), x.length / SR);
+    if (lang === 'en') { const e = await exactWords(lo, sc, lang); if (e) { a.words = e; exact++; } said++; } // Whisper says whether the voice spoke the text; WhisperX says exactly when
     fs.rmSync(f);
     a.words.forEach((w) => words.push({ word: w.word, start: +(w.start + t).toFixed(3), end: +(w.end + t).toFixed(3) }));
     wsum += a.match * sc.length; wn += sc.length; buf.push(x); t += x.length / SR;
@@ -171,5 +173,5 @@ export async function narrate(text: string, o: { voice?: string; provider?: stri
   if (!buf.length) throw new UserError('The voiceover text has no words in it');
   const all = new Float32Array(buf.reduce((n, x) => n + x.length, 0)); let p = 0; for (const x of buf) { all.set(x, p); p += x.length; }
   fs.writeFileSync(out, wav(all, SR));
-  return { file: out, duration: +(all.length / SR).toFixed(3), words, match: wn ? wsum / wn : 1 };
+  return { file: out, duration: +(all.length / SR).toFixed(3), words, match: wn ? wsum / wn : 1, exact: !!said && exact === said };
 }

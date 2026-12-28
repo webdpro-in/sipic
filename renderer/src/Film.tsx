@@ -5,6 +5,8 @@ import { Ctx, FX0, animState, clamp, color, fill, fontCss, fxStyle, hash, key, m
 import { NumberLayer, TextLayer } from './Text.tsx';
 import { ChartLayer, CursorLayer, IconLayer, PathLayer, ShapeLayer, SvgLayer, useBox } from './Vector.tsx';
 import { ImageLayer, ScreenLayer, VideoLayer, screenRadius } from './Media.tsx';
+import { UiLayer } from './Ui.tsx';
+import { EditorLayer } from './Editor.tsx';
 import { ShaderLayer, ThreeLayer } from './Gl.tsx';
 import { getLength, getPointAtLength, getTangentAtLength } from '@remotion/paths';
 import { ease } from '../../app/easing.ts';
@@ -45,21 +47,23 @@ function smear(l: any, t: number, w: number, h: number, at: (t: number) => numbe
   const x = Math.abs(d[0] * c - d[1] * s) + Math.abs(d[2]) * rad * h * 0.3 + Math.abs(d[4]) * rad * w * 0.3 + Math.abs(d[5]) * w * 0.25, y = Math.abs(d[0] * s + d[1] * c) + Math.abs(d[2]) * rad * w * 0.3 + Math.abs(d[3]) * rad * h * 0.3 + Math.abs(d[5]) * h * 0.25;
   return [Math.min(80, x * 0.29 * k), Math.min(80, y * 0.29 * k)];
 }
+/** 1 on the beat or word, falling away after it. A quick rise keeps it from popping. */
+const pulse = (r: any, t: number) => { if (!r?.times?.length) return 0; let v = 0; for (const q of r.times) { const d = t - q; if (d < -0.05) break; if (d < 1.5) v = Math.max(v, d < 0 ? 1 + d / 0.05 : Math.exp(-d / (r.decay ?? 0.18))); } return v; };
 export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string; room?: boolean; dim?: number }> = React.memo(({ l, t, end, tag, room, dim = 1 }) => {
   const mid = useId().replace(/:/g, '');
   const { film: { theme, format }, unit } = useFilm();
   const until = l.until;
-  const box = useBox(l, t, l.type === 'screen' ? 1000 : 400, l.type === 'group' ? format.height : 300);
+  const box = useBox(l, t, l.type === 'screen' ? 1000 : l.type === 'ui' ? (l.device === 'desktop' ? 1200 : 420) : 400, ['group', 'editor'].includes(l.type) ? format.height : 300);
   if (t < (l.at ?? 0) - 1e-6 || (until !== undefined && t >= until)) return null;
   const k = l.keys ?? {}, a = ANCH[l.anchor ?? 'tl'];
   const own = SELF_ENTER.has(l.type), exitEnd = until ?? end;
   let f = own && l.type !== 'chart' ? FX0 : l.type === 'chart' ? animState({ ...l, enter: undefined }, t, theme, unit, 0, exitEnd) : animState(l, t, theme, unit, 0, exitEnd);
   const fo = l.follow ? along(l.follow, t) : { x: 0, y: 0, r: 0 };
-  const rx = key(k.rotateX, t, l.rotateX ?? 0), ry = key(k.rotateY, t, l.rotateY ?? 0), rz = fo.r + key(k.rotate, t, l.rotate ?? 0), s = key(k.scale, t, l.scale ?? 1);
-  const sx = s * key(k.scaleX, t, 1), sy = s * key(k.scaleY, t, 1), dx = fo.x + key(k.x, t, 0), dy = fo.y + key(k.y, t, 0), blur = (l.blur ?? 0) * (k.blur ? 0 : 1) + key(k.blur, t, 0);
+  const rx = key(k.rotateX, t, l.rotateX ?? 0), ry = key(k.rotateY, t, l.rotateY ?? 0), rz = fo.r + key(k.rotate, t, l.rotate ?? 0) + (l.react?.rotate ?? 0) * pulse(l.react, t), pu = pulse(l.react, t), s = key(k.scale, t, l.scale ?? 1) * (1 + (l.react?.scale ?? 0) * pu);
+  const sx = s * key(k.scaleX, t, 1), sy = s * key(k.scaleY, t, 1), dx = fo.x + key(k.x, t, 0), dy = fo.y + key(k.y, t, 0) + (l.react?.y ?? 0) * pu, blur = (l.blur ?? 0) * (k.blur ? 0 : 1) + key(k.blur, t, 0);
   // Frosted glass only sees what is behind it while nothing around it is faded or filtered, so its group hands fading down to the children.
   const pane = l.type === 'shape' && !!l.glass, frosty = l.type === 'group' && !l.space && l.children.some((c: any) => c.type === 'shape' && c.glass);
-  const op = (l.opacity ?? 1) * key(k.opacity, t, 1) * (frosty ? 1 : dim) * (pane ? f.opacity : 1), dz = key(k.z, t, l.z ?? 0), space = l.type === 'group' && l.space, mb = space || frosty || pane ? 0 : l.motionBlur ?? theme.motion?.motionBlur ?? 0;
+  const op = (l.opacity ?? 1) * (l.react?.rest === undefined ? 1 : mix(l.react.rest, 1, pu)) * key(k.opacity, t, 1) * (frosty ? 1 : dim) * (pane ? f.opacity : 1), dz = key(k.z, t, l.z ?? 0), space = l.type === 'group' && l.space, mb = space || frosty || pane ? 0 : l.motionBlur ?? theme.motion?.motionBlur ?? 0;
   if (op <= 0.0005) return null;
   const tf = [`translate(${-a[0]}%, ${-a[1]}%)`];
   if (dx || dy) tf.push(`translate3d(${dx}px, ${dy}px, 0)`);
@@ -69,8 +73,8 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string;
   if (rz) tf.push(`rotate(${rz}deg)`);
   if (sx !== 1 || sy !== 1) tf.push(`scale(${sx}, ${sy})`);
   const c = l.clip, clip = c ? (c.shape === 'circle' ? 'circle(50%)' : c.shape === 'path' ? `path("${c.d}")` : `inset(0 round ${c.radius ?? 0}px)`) : undefined;
-  const sized = !['text', 'number', 'icon', 'shape', 'path', 'screen', 'cursor'].includes(l.type);
-  const full = l.type === 'group' || l.type === 'shader' || l.type === 'three' || l.type === 'image' || l.type === 'video';
+  const sized = !['text', 'number', 'icon', 'shape', 'path', 'screen', 'ui', 'cursor'].includes(l.type);
+  const full = l.type === 'group' || l.type === 'editor' || l.type === 'shader' || l.type === 'three' || l.type === 'image' || l.type === 'video';
   const W = l.w ?? (full ? '100%' : undefined), H = l.h ?? (full ? '100%' : undefined);
   const autoImg = l.type === 'image' && l.w !== undefined && l.h === undefined;
   const lw = l.w === undefined && full ? format.width : box.w, lh = l.h === undefined && full ? format.height : box.h;
@@ -84,6 +88,8 @@ export const LayerView: React.FC<{ l: any; t: number; end: number; tag?: string;
     case 'icon': body = <IconLayer l={l} t={t} draw={f.draw} />; break;
     case 'image': body = <ImageLayer l={l} t={t} end={exitEnd} />; break;
     case 'screen': body = <ScreenLayer l={l} t={t} boxW={box.w} boxH={l.h === undefined ? undefined : box.h} />; break;
+    case 'ui': body = <UiLayer l={l} t={t} boxW={box.w} boxH={l.h === undefined ? undefined : box.h} />; break;
+    case 'editor': body = <EditorLayer l={{ ...l, _end: exitEnd }} t={t} boxW={lw} boxH={lh} draw={(ch) => <LayerView key={ch.id} l={ch} t={t} end={end} tag={tag} />} />; break;
     case 'video': body = <VideoLayer l={l} t={t} />; break;
     case 'cursor': body = <CursorLayer l={l} t={t} />; break;
     case 'chart': body = <ChartLayer l={l} t={t} />; break;
@@ -263,8 +269,11 @@ const Probe: React.FC<{ frame: number }> = ({ frame }) => {
           for (const n of document.elementsFromPoint(px, py)) { if (n === e || e.contains(n)) { seen++; break; } if (n.contains(e)) continue; if (/^(IMG|CANVAS|VIDEO)$/i.test(n.tagName) || (n instanceof HTMLElement && /^rgb\(|^color\(srgb [^/]+\)$/.test(getComputedStyle(n).backgroundColor) && Number(getComputedStyle(n).opacity) > 0.9)) break; }
         }
         const vis = tried ? seen / tried : 1; if (vis < 0.2) o = 0;
+        // A word that has opened into a button has its own ground and colour: measure it and the plain words apart.
+        const own = Array.from(e.querySelectorAll<HTMLElement>('[data-chip]')), at = (x: HTMLElement) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map((v) => Math.round(v)); }, rest = own.length ? Array.from(e.querySelectorAll<HTMLElement>('[data-w]:not([data-chip])')).sort((p, q) => q.offsetWidth - p.offsetWidth)[0] : undefined;
+        const parts = own.length ? [...(rest ? [{ box: at(rest) }] : []), ...own.filter((x) => x.dataset.chip).map((x) => ({ box: at(x), color: x.dataset.chip }))] : undefined;
         const box = e.offsetWidth, cs = getComputedStyle((e.querySelector('[data-line]') as HTMLElement) ?? (e.firstElementChild?.firstElementChild as HTMLElement) ?? e);
-        return { q: e.dataset.q, flags: e.dataset.flags, text: e.innerText.replace(/\s+/g, ' ').trim().slice(0, 200), box: b.map((v) => Math.round(v)), opacity: +o.toFixed(3), seen: +vis.toFixed(2), color: cs.color, size: parseFloat(cs.fontSize), weight: cs.fontWeight, over: Math.round(b[2] - b[0] - box) };
+        return { q: e.dataset.q, flags: e.dataset.flags, text: e.innerText.replace(/\s+/g, ' ').trim().slice(0, 200), box: b.map((v) => Math.round(v)), opacity: +o.toFixed(3), seen: +vis.toFixed(2), color: cs.color, size: parseFloat(cs.fontSize), weight: cs.fontWeight, over: Math.round(b[2] - b[0] - box), parts };
       });
       console.log('SIPIC_PROBE' + JSON.stringify({ frame, out }));
       continueRender(h);

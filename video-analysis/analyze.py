@@ -15,7 +15,7 @@ os.makedirs(OUT, exist_ok=True)
 def say(p, s): print(f'@@{p:.2f} {s}', file=sys.stderr, flush=True)
 r3 = lambda x: round(float(x), 3)
 
-EASES = {'linear': (0, 0, 1, 1), 'ease-in': (.42, 0, 1, 1), 'ease-out': (0, 0, .58, 1), 'ease-in-out': (.42, 0, .58, 1), 'expo-out': (.16, 1, .3, 1), 'quart-out': (.25, 1, .5, 1), 'expo-in': (.7, 0, .84, 0), 'expo-in-out': (.87, 0, .13, 1), 'cubic-in-out': (.65, 0, .35, 1), 'cinematic': (.76, 0, .12, 1), 'glide': (.22, .8, .12, 1)}
+EASES = {'linear': (0, 0, 1, 1), 'ease-in': (.42, 0, 1, 1), 'ease-out': (0, 0, .58, 1), 'ease-in-out': (.42, 0, .58, 1), 'expo-out': (.16, 1, .3, 1), 'quart-out': (.25, 1, .5, 1), 'expo-in': (.7, 0, .84, 0), 'expo-in-out': (.87, 0, .13, 1), 'cubic-in-out': (.65, 0, .35, 1), 'cinematic': (.76, 0, .12, 1), 'glide': (.22, .8, .12, 1), 'soft-land': (.187, .677, .47, .96), 'snap-settle': (.167, .757, 0, .97), 'travel': (.49, .823, .828, 1), 'accelerate': (.697, 0, .823, .677), 'crash-out': (.662, .02, .667, 0)}
 def bez(b, x):
     t = np.linspace(0, 1, 400); f = lambda a, c: 3 * (1 - t) ** 2 * t * a + 3 * (1 - t) * t ** 2 * c + t ** 3
     return np.interp(x, f(b[0], b[2]), f(b[1], b[3]))

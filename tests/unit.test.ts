@@ -139,3 +139,49 @@ test('a product can form, open, change colour and name its parts, and a wrong pa
   assert.deepEqual(c.warnings, []); assert.equal(o.form[1][0], 2); assert.equal(o.apart[0][0], 3); assert.equal(o.material.recolor[0][0], 1); assert.equal(l.labels[0].at, 3.5); assert.ok(filmText(c.film).some((x: any) => x.text === 'Foam. Soft'));
   assert.match(compile(film([S('a', three('engine'))])).warnings.join(), /no part "engine". It has: .*foam/);
 });
+
+const EDIT = { id: 'ed', type: 'editor', shots: [{ icon: 'speaker' }], clips: [{ at: 'end-3', track: 0, from: 0, to: 0.5, who: 'Cut', label: 'Hero' }, { at: 1, track: 4, from: 0, to: 0.4, who: 'Sound', cuts: 12, over: 0.6 }, { at: 1.5, track: 1, from: 0, to: 0.2, who: 'Product', shot: 0, on: [0.5, 0.5] }], play: 'end-1', open: [[0, 0], ['end-1', 0], ['end-0.5', 1]], children: [{ id: 'in', type: 'text', text: 'Inside', x: 960, y: 540, at: 'end-3' }] };
+test('an editor builds a film inside itself', async () => {
+  const { walk } = await import('../app/schema.ts'), { foley } = await import('../app/foley.ts'), c = compile(film([S('a', [EDIT])])).film, e = c.scenes[0].layers[0] as any;
+  assert.equal(e.clips[0].at, 1); assert.equal(e.play, 3); assert.deepEqual(e.open.map((q: any) => q[0]), [0, 3, 3.5]); assert.equal(e.children[0].at, 1);
+  const ids: string[] = []; walk(c.scenes[0].layers, (l: any) => ids.push(l.id)); assert.deepEqual(ids, ['ed', 'in'], 'the film inside is checked like any other');
+  assert.throws(() => film([S('a', [{ ...EDIT, clips: [{ at: 0, track: 0, from: 0, to: 2 }] }])]), 'clips stay on the timeline');
+  const s = foley(c); assert.ok(s.some((x) => x.type === 'click') && s.some((x) => x.type === 'pop')); assert.equal(s.filter((x) => x.type === 'tick').length, 12);
+});
+test('a cut in the middle of a spoken sentence is noticed', async () => {
+  const { filmNotes } = await import('../app/director.ts'), two = (a: string, b: string) => film([{ ...S('a', [SCREEN]), voiceover: { text: a } }, { ...S('b', [SCREEN]), voiceover: { text: b } }]), hit = (a: string, b: string) => filmNotes({ assets: [], cuts: {} } as any, two(a, b)).some((x) => /spoken sentence/.test(x.message));
+  assert.equal(hit('It opens the box and', 'shows every part.'), true); assert.equal(hit('It opens the box.', 'Every part shows.'), false);
+});
+const SCREEN = { id: 'app', type: 'ui', x: 960, y: 540, anchor: 'c', w: 440, tabs: { items: ['house', 'user'], active: 0 }, blocks: [{ kind: 'head', title: 'Today' }, { kind: 'figure', value: '$48.00', at: '25%' }, { kind: 'button', text: 'Send', press: 'end-1' }, { kind: 'row', cols: [[{ kind: 'text', text: 'Left' }], [{ kind: 'input', text: 'Hello', typeAt: '50%' }]] }] };
+test('an app screen is a valid layer, its blocks follow time cues, and a wrong block is explained', async () => {
+  const { filmText } = await import('../app/qa.ts'), c = compile(film([S('a', [SCREEN])])), b = (c.film.scenes[0].layers[0] as any).blocks;
+  assert.deepEqual(c.warnings, []); assert.equal(b[1].at, 1); assert.equal(b[2].press, 3); assert.equal(b[3].cols[1][0].typeAt, 2); assert.ok(filmText(c.film).some((x: any) => x.text === 'Today'));
+  for (const bad of [{ kind: 'hologram' }, { kind: 'figure' }, { kind: 'list', rows: [{ title: 'x', colour: 'red' }] }]) assert.throws(() => film([S('a', [{ ...SCREEN, blocks: [bad] }])]));
+});
+test('a word can open into a button and a layer can answer to beats or words', () => {
+  const two = [{ id: 't', type: 'text', text: 'Just send it', chips: [{ word: 'send', at: 'vo:send', press: 'end-1', icon: 'send' }] }, { id: 'v', type: 'shape', kind: 'rect', w: 9, h: 9, react: { to: 'voice', scale: 0.04 } }, { id: 'b', type: 'shape', kind: 'rect', w: 9, h: 9, react: { to: 'beat', every: 2 } }];
+  const c = compile(film([S('a', two, { voiceover: { text: 'just send it', offset: 0.5 } })], { audio: { music: { mood: 'tech', bpm: 120 } } }), { a: { file: '', duration: 1, words: [['just', 0], ['send', 0.3], ['it', 0.7]].map(([w, s]: any) => ({ word: w, start: s, end: s + 0.2 })) } } as any), [t, v, b] = c.film.scenes[0].layers as any[];
+  assert.equal(t.chips[0].at, 0.8); assert.equal(t.chips[0].press, 3); assert.deepEqual(v.react.times, [0.5, 0.8, 1.2]); assert.deepEqual(b.react.times, [0, 1, 2, 3, 4]);
+});
+test("beat cues follow the user's own song, also when its tempo drifts and when it starts again", async () => {
+  const { songBeat } = await import('../app/compile.ts'), song = { beats: [0.3, 0.8, 1.4, 2.1, 2.9], bpm: 100, duration: 3.5 };
+  assert.equal(songBeat(song, 0, 0), 0.3); assert.equal(songBeat(song, 0, 2), 1.4); assert.equal(songBeat(song, 1, 0), 1.4); assert.ok(Math.abs(songBeat(song, 0, 0.5) - 0.55) < 1e-9); assert.ok(Math.abs(songBeat(song, 0, 5) - 3.8) < 1e-9);
+  const c = compile(film([S('a', [{ id: 'l', type: 'text', text: 'x' }]), S('b', [{ id: 'm', type: 'text', text: 'x', at: 'beat:1' }])], { audio: { music: { source: 'asset', asset: 'song', mood: 'tech' } } }), undefined, { ...song, beats: Array.from({ length: 20 }, (_, i) => 0.25 + i * 0.6), duration: 12 });
+  assert.ok(Math.abs((c.film.scenes[1].layers[0] as any).at - 1.05) < 1e-6, String((c.film.scenes[1].layers[0] as any).at));
+});
+test('a word starts where its sound starts, not where the model first noticed it', async () => {
+  const { onSound } = await import('../voice-engine/sync.ts'), x = new Float32Array(32000); for (let i = 9600; i < 16000; i++) x[i] = Math.sin(i * 0.2) * 0.4;
+  const [w] = onSound(x, [{ word: 'now', start: 0.75, end: 1 }]); assert.ok(Math.abs(w.start - 0.6) < 0.011, String(w.start)); assert.equal(onSound(x, [{ word: 'now', start: 0.6, end: 1 }])[0].end, 1);
+});
+test('the measured curves start and end where they should', async () => {
+  const { ease } = await import('../app/easing.ts');
+  for (const n of ['soft-land', 'snap-settle', 'whip-through', 'travel', 'accelerate', 'crash-out', 'pop-over']) { const f = ease(n as any); assert.ok(Math.abs(f(0)) < 1e-6 && Math.abs(f(1) - 1) < 1e-6, n); }
+  assert.ok(ease('soft-land')(0.3) > 0.6); assert.ok(ease('accelerate')(0.5) < 0.4); assert.ok(Math.max(...Array.from({ length: 50 }, (_, i) => ease('pop-over')(i / 50))) > 1.01);
+});
+test('moves are compared one by one: same times score full, a late slow one is named with the fix', () => {
+  const f = film(Array.from({ length: 6 }, (_, i) => S(`s${i}`, [shape('c')], { duration: 2 })), music), move = (start: number, duration = 0.4, curve = 'expo-out') => ({ start, end: start + duration, duration, strength: 1, curve }), all = [0, 1, 2, 3, 4, 5].map((i) => move(i * 2 + 0.3)), with_ = (events: any[]) => ({ ...video(six()), events }), part = (r: any) => r.parts.find((p: any) => p.name === 'Move by move');
+  assert.equal(mt.compareFilms(with_(all), with_(all), f).score, 100);
+  const late = mt.compareFilms(with_(all), with_(all.map((m, i) => (i === 2 ? move(4.6, 1.1, 'expo-in') : m))), f), d = late.diffs.find((x: any) => /reference beat 3/.test(x.where))!;
+  assert.ok(late.score < 100); assert.ok(part(late).score < 1); assert.equal(d.scene, 's2'); assert.match(d.what, /0\.30s late, takes 1\.10s instead of 0\.40s/); assert.match(d.fix, /at 0\.30s in this scene, 0\.40s with ease expo-out/);
+  assert.match(mt.compareFilms(with_(all), with_(all.filter((_, i) => i !== 4)), f).diffs.map((x: any) => x.what).join(), /Nothing in the film answers this move/);
+});

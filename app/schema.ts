@@ -45,6 +45,7 @@ const base = {
   blend: z.enum(['normal', 'multiply', 'screen', 'overlay', 'difference', 'soft-light', 'lighten', 'darken']).optional(),
   clip: z.strictObject({ shape: z.enum(['rect', 'circle', 'path']), radius: z.number().optional(), d: z.string().max(8000).optional() }).optional(),
   allowOverlap: z.boolean().optional().describe('QA: this text intentionally overlaps other text'),
+  react: z.strictObject({ to: z.enum(['beat', 'voice']), every: z.union([z.literal(1), z.literal(2), z.literal(4)]).optional().describe('beat only: 1 every beat, 4 once a bar'), scale: z.number().min(-0.5).max(0.5).optional(), y: z.number().min(-200).max(200).optional(), rotate: z.number().min(-30).max(30).optional(), rest: z.number().min(0).max(1).optional().describe('opacity between pulses'), decay: z.number().min(0.05).max(2).optional() }).optional().describe('the layer answers the music or the narrator: a small kick on every beat or spoken word'),
   decorative: z.boolean().optional().describe('QA: not meant to be read, skip contrast and clipping checks'),
 };
 const textStyle = {
@@ -61,6 +62,7 @@ const Text = z.strictObject({
   emphasis: Emphasis.optional(), split: z.enum(['none', 'lines', 'words', 'chars']).optional(),
   swap: z.array(z.strictObject({ at: Time, text: z.string() })).max(20).optional().describe('replace the whole line, slot-machine style'),
   outline: z.number().optional().describe('stroke only, px'), fit: z.boolean().optional().describe('shrink to stay inside w'),
+  chips: z.array(z.strictObject({ word: z.string().min(1).max(60).describe('a word of the text, or "word#2"'), at: Time.optional(), text: z.string().max(60).optional().describe('what the chip says instead'), icon: z.string().optional(), image: id.optional().describe('a picture takes the place of the word'), w: z.number().min(0.3).max(12).optional().describe('image width in em'), fill: Fill.optional(), color: Color.optional(), stroke: Color.optional(), radius: z.number().min(0).max(2).optional().describe('em'), press: Time.optional().describe('the chip is pushed like a button'), duration: z.number().min(0.1).max(3).optional() })).max(6).optional().describe('words that open into a button, tag or picture in the middle of the sentence; the other words make room'),
   marquee: z.number().optional().describe('px per second, repeats the text as an endless band'),
 });
 const NumberL = z.strictObject({
@@ -124,14 +126,46 @@ const Three = z.strictObject({
     repeat: z.strictObject({ count: z.tuple([z.number().int(), z.number().int(), z.number().int()]), gap: V3, stagger: z.number().optional() }).optional(),
   }).refine((o) => o.model || o.geometry, 'give every object a model or a geometry')).min(1).max(140),
 });
+/* An app screen, block by block. Icons are Lucide names, colours theme names or hex. */
+const T60 = z.string().max(90), Ico = z.string().max(40), Reveal = { at: Time.optional().describe('when the block arrives; without it, it is simply there'), color: Color.optional(), title: T60.optional(), more: T60.optional(), grow: z.boolean().optional() }, B = (kind: string, o: any) => z.strictObject({ kind: z.literal(kind), ...Reveal, ...o });
+const Row = z.strictObject({ icon: Ico.optional(), letter: z.string().max(3).optional(), image: id.optional(), round: z.boolean().optional(), solid: z.boolean().optional(), color: Color.optional(), title: T60, sub: T60.optional(), value: T60.optional(), note: T60.optional(), up: z.boolean().optional(), down: z.boolean().optional(), tag: T60.optional(), tagColor: Color.optional(), check: z.boolean().optional(), on: z.boolean().optional(), flip: Time.optional(), spark: z.array(z.number()).min(2).max(24).optional() });
+const Num = z.array(z.number()).min(2).max(60);
+export const UiBlock: z.ZodType<any> = z.lazy(() => z.discriminatedUnion('kind', [
+  B('head', { sub: T60.optional(), avatar: z.string().max(3).optional(), image: id.optional(), icon: Ico.optional(), large: z.boolean().optional(), actions: z.array(Ico).max(3).optional() }),
+  B('chips', { items: z.array(T60).min(1).max(8), active: z.number().int().optional() }), B('segment', { items: z.array(T60).min(2).max(5), active: z.number().int().optional(), to: z.number().int().optional(), press: Time.optional() }),
+  B('figure', { label: T60.optional(), value: T60, delta: T60.optional(), note: T60.optional(), down: z.boolean().optional(), size: z.number().min(14).max(120).optional(), align: z.enum(['left', 'center', 'right']).optional(), duration: z.number().optional() }),
+  B('line', { points: Num, h: z.number().optional(), w: z.number().optional(), card: z.boolean().optional(), grid: z.boolean().optional(), stroke: z.number().optional(), tag: T60.optional(), labels: z.array(T60).max(12).optional(), duration: z.number().optional() }), B('bars', { points: Num, h: z.number().optional(), active: z.number().int().optional(), labels: z.array(T60).max(24).optional() }),
+  B('ring', { value: T60, label: T60.optional(), share: z.number().min(0).max(1).optional(), size: z.number().optional(), stats: z.array(z.strictObject({ label: T60, value: T60, share: z.number().min(0).max(1).optional(), color: Color.optional() })).max(4).optional(), duration: z.number().optional() }),
+  B('list', { rows: z.array(Row).min(1).max(12), plain: z.boolean().optional(), dense: z.boolean().optional() }), B('tiles', { items: z.array(z.strictObject({ icon: Ico.optional(), letter: z.string().max(3).optional(), label: T60, value: T60.optional(), note: T60.optional(), down: z.boolean().optional(), color: Color.optional(), fill: Fill.optional(), ink: Color.optional() })).min(1).max(8), cols: z.number().int().min(1).max(4).optional(), h: z.number().optional(), duration: z.number().optional() }),
+  B('button', { text: T60.optional(), icon: Ico.optional(), quiet: z.boolean().optional(), items: z.array(z.strictObject({ text: T60, icon: Ico.optional(), quiet: z.boolean().optional() })).max(3).optional(), press: Time.optional(), radius: z.number().optional() }),
+  B('input', { text: z.string().max(240).optional(), placeholder: T60.optional(), typeAt: Time.optional(), pace: z.number().min(0.01).max(0.3).optional(), tall: z.boolean().optional(), tools: z.array(Ico).max(4).optional(), send: z.boolean().optional(), sendIcon: Ico.optional(), press: Time.optional() }),
+  B('chat', { messages: z.array(z.strictObject({ me: z.boolean().optional(), text: z.string().max(240), at: Time.optional() })).min(1).max(10) }), B('media', { image: id.optional(), fill: Fill.optional(), h: z.number().optional(), sub: T60.optional(), tag: T60.optional() }), B('progress', { label: T60, value: T60.optional(), share: z.number().min(0).max(1).optional(), duration: z.number().optional() }),
+  B('week', { first: z.number().int().optional(), active: z.number().int().optional(), done: z.array(z.number().int()).optional() }), B('map', { h: z.number().optional(), sub: T60.optional(), duration: z.number().optional() }), B('keypad', { h: z.number().optional() }), B('space', { h: z.number().optional() }),
+  B('text', { text: z.string().max(400), size: z.number().optional(), quiet: z.boolean().optional(), weight: z.number().optional(), align: z.enum(['left', 'center', 'right']).optional() }),
+  B('table', { columns: z.array(T60).min(2).max(7), widths: z.array(z.number()).optional(), rows: z.array(z.array(z.union([z.string().max(90), z.strictObject({ tag: T60, color: Color.optional() })]))).min(1).max(12) }), B('row', { cols: z.array(z.array(UiBlock).min(1).max(6)).min(2).max(4), widths: z.array(z.number()).optional(), gap: z.number().optional() }),
+] as any));
+const Ui = z.strictObject({
+  type: z.literal('ui'), ...base, device: z.enum(['phone', 'tablet', 'desktop', 'card']).optional().describe('phone (default) 390 points wide, tablet 834, desktop 1280, card: one floating piece of an app'), mode: z.enum(['dark', 'light']).optional(), accent: Color.optional(), onAccent: Color.optional(), bg: Fill.optional(), wash: z.union([z.boolean(), z.number().min(0).max(100)]).optional().describe('the accent as light from above'),
+  colors: z.partialRecord(z.enum(['bg', 'card', 'line', 'ink', 'sub', 'faint', 'up', 'down']), Color).optional(), font: z.string().optional(), radius: z.number().optional(), points: z.number().min(200).max(2000).optional(), gap: z.number().optional(), bezel: z.union([z.literal(false), z.enum(['black', 'silver'])]).optional().describe('false draws the bare screen, for a picture on a 3D device'), status: z.boolean().optional(), island: z.boolean().optional(), shadow: z.boolean().optional(), fillHeight: z.boolean().optional(),
+  scroll: z.array(Key).optional().describe('points scrolled, as keys'), sidebar: z.strictObject({ brand: T60, icon: Ico.optional(), active: z.number().int().optional(), items: z.array(z.strictObject({ icon: Ico, text: T60, count: T60.optional() })).max(12) }).optional(), tabs: z.strictObject({ items: z.array(Ico).min(2).max(6), active: z.number().int().optional(), big: z.number().int().optional() }).optional(),
+  blocks: z.array(UiBlock).min(1).max(16),
+});
 export type AnyLayer = any;
 const Group: z.ZodType<any> = z.strictObject({ type: z.literal('group'), ...base, space: z.boolean().optional().describe('children share one 3D room: use z, rotateX, rotateY on them and turn the group'), children: z.array(z.lazy(() => Layer)).min(1).max(80) });
+const Share = z.number().min(0).max(1);
+const Editor: z.ZodType<any> = z.strictObject({
+  type: z.literal('editor'), ...base, title: T60.optional(), accent: Color.optional(), stage: z.tuple([z.number().min(200).max(4000), z.number().min(200).max(4000)]).optional().describe('size of the film inside, default 1920x1080; the children use these coordinates'),
+  children: z.array(z.lazy(() => Layer)).min(1).max(80).describe('the film being built; give each child an at that matches the clip that brings it'), side: z.boolean().optional().describe('false leaves out the side panels'), tracks: z.array(z.string().max(14)).min(2).max(8).optional(), length: z.number().min(5).max(600).optional().describe('seconds on the ruler'),
+  shots: z.array(z.strictObject({ image: id.optional(), icon: Ico.optional(), fill: Fill.optional(), ink: Color.optional() })).max(12).optional().describe('the library'), colors: z.array(Color).max(6).optional(), file: z.string().max(30).optional(), code: z.array(z.string().max(60)).max(60).optional(),
+  clips: z.array(z.strictObject({ at: Time.describe('when the cursor lets go'), track: z.number().int().min(0).max(7), from: Share, to: Share, who: z.string().max(14).optional().describe('the cursor that brings it'), label: z.string().max(24).optional(), color: Color.optional(), kind: z.enum(['clip', 'wave']).optional(), cuts: z.number().int().min(1).max(60).optional().describe('split into this many small clips'), over: z.number().min(0).max(6).optional().describe('seconds they take to fill in'), shot: z.number().int().min(0).max(11).optional().describe('library file it is taken from'), on: z.tuple([Share, Share]).optional().describe('dropped on the picture here instead of on the timeline') })).min(1).max(60),
+  play: Time.optional().describe('when the cursors leave and the film plays'), open: z.array(Key).optional().describe('0 in the editor, 1 the film fills the layer'),
+});
 const Cloner: z.ZodType<any> = z.strictObject({
   type: z.literal('cloner'), ...base, child: z.lazy(() => Layer), count: z.tuple([z.number().int().min(1).max(80), z.number().int().min(1).max(80)]), gap: z.tuple([z.number(), z.number()]),
   layout: z.enum(['grid', 'radial']).optional(), radiusPx: z.number().optional(), stagger: z.number().optional(), order: z.enum(['row', 'column', 'center', 'diagonal', 'random']).optional(),
   accent: z.strictObject({ indices: z.array(z.number().int()), patch: z.record(z.string(), z.any()) }).optional().describe('override some clones, e.g. {indices:[7],patch:{fill:"accent"}}'),
 });
-export const LAYERS: Record<string, any> = { text: Text, number: NumberL, shape: Shape, path: Path, svg: Svg, icon: Icon, image: Image, screen: Screen, video: Video, cursor: Cursor, chart: Chart, shader: Shader, three: Three, group: Group, cloner: Cloner };
+export const LAYERS: Record<string, any> = { text: Text, number: NumberL, shape: Shape, path: Path, svg: Svg, icon: Icon, image: Image, screen: Screen, ui: Ui, editor: Editor, video: Video, cursor: Cursor, chart: Chart, shader: Shader, three: Three, group: Group, cloner: Cloner };
 export const Layer: z.ZodType<any> = z.any().superRefine((v, ctx) => {
   const s = v && typeof v === 'object' ? LAYERS[v.type] : undefined;
   if (!s) { ctx.addIssue({ code: 'custom', message: `unknown layer type "${v?.type}". Use one of: ${Object.keys(LAYERS).join(', ')}` }); return; }
@@ -182,5 +216,5 @@ export function explain(e: z.ZodError, max = 14): string {
 }
 /** Walk every layer, including nested ones. */
 export function walk(layers: any[], f: (l: any, parent?: any) => void, parent?: any) {
-  for (const l of layers ?? []) { f(l, parent); if (l.type === 'group') walk(l.children, f, l); if (l.type === 'cloner') walk([l.child], f, l); }
+  for (const l of layers ?? []) { f(l, parent); if (l.type === 'group' || l.type === 'editor') walk(l.children, f, l); if (l.type === 'cloner') walk([l.child], f, l); }
 }

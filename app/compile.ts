@@ -20,9 +20,18 @@ function checkLabels(layers: any[], ctx: { where: string; warn: (m: string) => v
   }
 }
 
+/** A song the user brought: its beats were followed one by one, because a recording rarely keeps a perfect tempo or starts on one. */
+export type Song = { beats: number[]; bpm: number | null; bar?: number; duration: number };
+export function songBeat(s: Song, from: number, n: number): number {
+  const b = s.beats, at = (i: number) => { const r = Math.floor(i / b.length); return b[i - r * b.length] + r * s.duration; }; // a short song starts again
+  let i = 0; while (at(i) < from - 0.02) i++;
+  const k = Math.floor(n), u = n - k; return at(i + k) + (u ? u * (at(i + k + 1) - at(i + k)) : 0);
+}
+/** The beats of the user's own song, found when it was imported. */
+export const songOf = (p: { assets: any[] }, film: any): Song | undefined => { const a = film.audio?.music?.source === 'asset' ? p.assets.find((x) => x.id === film.audio.music.asset) : undefined; return a?.beats?.length ? { beats: a.beats, bpm: a.bpm ?? null, bar: a.bar, duration: a.duration } : undefined; };
 export const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
 
-export function resolveTime(e: number | string | undefined, ctx: { duration: number; start: number; bpm: number; voice?: VoiceClip; where?: string; warn?: (m: string) => void }, fallback = 0): number {
+export function resolveTime(e: number | string | undefined, ctx: { duration: number; start: number; bpm: number; song?: Song; voice?: VoiceClip; where?: string; warn?: (m: string) => void }, fallback = 0): number {
   if (e === undefined) return fallback;
   if (typeof e === 'number') return e;
   const m = /^(.*?)([+-]\d+(?:\.\d+)?)?$/.exec(e)!;
@@ -33,6 +42,7 @@ export function resolveTime(e: number | string | undefined, ctx: { duration: num
   if (head.endsWith('%')) return (parseFloat(head) / 100) * ctx.duration + off;
   if (head.startsWith('beat:')) {
     const beat = 60 / ctx.bpm, n = Number(head.slice(5));
+    if (ctx.song?.beats.length) return songBeat(ctx.song, ctx.start, n) - ctx.start + off;
     const first = Math.ceil(ctx.start / beat - 1e-6) * beat - ctx.start; // beats live on the film's grid, not the scene's
     return first + n * beat + off;
   }
@@ -50,7 +60,12 @@ export function resolveTime(e: number | string | undefined, ctx: { duration: num
   return Number(head) + off;
 }
 
-const TIME_KEYS = new Set(['at', 'until', 'markAt']);
+/** The moments a layer answers to: the beats of the music, or the words of the narrator, in the scene's own time. */
+function pulses(r: any, ctx: any): number[] {
+  if (r.to === 'voice') return (ctx.voice?.words ?? []).map((w: Word) => +(ctx.voice.offset + w.start).toFixed(3));
+  const out: number[] = [], every = r.every ?? 1; for (let n = 0; n < 2000; n++) { const t = resolveTime(`beat:${n}`, ctx); if (t > ctx.duration) break; if (ctx.song || every === 1 ? n % every === 0 : Math.round((ctx.start + t) / (60 / ctx.bpm)) % every === 0) out.push(+t.toFixed(3)); } return out;
+}
+const TIME_KEYS = new Set(['at', 'until', 'markAt', 'press', 'typeAt', 'flip', 'play']);
 function resolveIn(node: any, ctx: any): any {
   if (Array.isArray(node)) return node.map((n) => resolveIn(n, ctx));
   if (!node || typeof node !== 'object') return node;
@@ -60,7 +75,8 @@ function resolveIn(node: any, ctx: any): any {
     if (TIME_KEYS.has(k) && k !== 'at' || (k === 'at' && (typeof v === 'number' || (typeof v === 'string' && node.stops === undefined)))) out[k] = resolveTime(v as any, ctx);
     else if (k === 'keys' || k === 'camera' && !(v as any)?.position) out[k] = Object.fromEntries(Object.entries(v as any).map(([p, ks]) => [p, (ks as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]])]));
     else if (k === 'params') out[k] = (v as any[]).map((p) => (Array.isArray(p) ? p.map((q: any) => [resolveTime(q[0], ctx), q[1], q[2]]) : p));
-    else if (['position', 'rotation', 'scale', 'lookAt', 'focus', 'to', 'power', 'spread', 'swap', 'form', 'apart', 'recolor', 'reaccent'].includes(k) && Array.isArray(v) && Array.isArray(v[0])) out[k] = (v as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]]);
+    else if (['position', 'rotation', 'scale', 'lookAt', 'focus', 'to', 'power', 'spread', 'swap', 'form', 'apart', 'recolor', 'reaccent', 'scroll', 'open'].includes(k) && Array.isArray(v) && Array.isArray(v[0])) out[k] = (v as any[]).map((q) => [resolveTime(q[0], ctx), q[1], q[2]]);
+    else if (k === 'react') out[k] = { ...(v as any), times: pulses(v, ctx) };
     else out[k] = resolveIn(v, ctx);
   }
   return out;
@@ -68,9 +84,9 @@ function resolveIn(node: any, ctx: any): any {
 
 export type Compiled = Omit<FilmT, 'scenes' | 'overlays'> & { scenes: any[]; overlays: any[]; duration: number; frames: number; bpm: number };
 
-export function compile(film: FilmT, voice: VoiceMap = {}): { film: Compiled; warnings: string[] } {
+export function compile(film: FilmT, voice: VoiceMap = {}, song?: Song): { film: Compiled; warnings: string[] } {
   const warnings: string[] = [];
-  const bpm = film.audio?.music?.bpm ?? 100, fps = film.format.fps;
+  const own = film.audio?.music?.source === 'asset' && song?.beats.length ? song : undefined, bpm = film.audio?.music?.bpm ?? own?.bpm ?? 100, fps = film.format.fps;
   let start = 0;
   // An object that is carried between scenes neither leaves the first nor arrives in the second: the join moves it.
   const carried = (i: number, layers: any[]) => { const go = new Set(film.scenes[i + 1]?.transition?.type === 'morph' ? film.scenes[i + 1].transition!.carry?.map((c) => c.from) : []), come = new Set(film.scenes[i].transition?.type === 'morph' ? film.scenes[i].transition!.carry?.map((c) => c.to) : []); return !go.size && !come.size ? layers : layers.map((l) => { const o = { ...l }; if (go.has(l.id)) { delete o.exit; delete o.until; } if (come.has(l.id)) { delete o.enter; delete o.at; } return o; }); };
@@ -78,7 +94,7 @@ export function compile(film: FilmT, voice: VoiceMap = {}): { film: Compiled; wa
     const frames = Math.max(1, Math.round(s.duration * fps));
     const duration = frames / fps;
     const v = voice[s.id] ? { ...voice[s.id], offset: s.voiceover?.offset ?? 0.3 } : undefined;
-    const ctx = { duration, start: start / fps, bpm, voice: v, where: `scene ${s.id}`, warn: (m: string) => { if (!warnings.includes(m)) warnings.push(m); } };
+    const ctx = { duration, start: start / fps, bpm, song: own, voice: v, where: `scene ${s.id}`, warn: (m: string) => { if (!warnings.includes(m)) warnings.push(m); } };
     checkLabels(s.layers, ctx);
     const r = resolveIn({ layers: carried(i, s.layers), camera: s.camera, sfx: s.sfx ?? [] }, ctx);
     const out = { ...s, ...r, duration, frames, startFrame: start, start: start / fps, transition: s.transition ?? { type: 'cut' } };
@@ -90,6 +106,6 @@ export function compile(film: FilmT, voice: VoiceMap = {}): { film: Compiled; wa
     return out;
   });
   const total = start / fps;
-  const overlays = resolveIn(film.overlays ?? [], { duration: total, start: 0, bpm, where: 'overlays' });
+  const overlays = resolveIn(film.overlays ?? [], { duration: total, start: 0, bpm, song: own, where: 'overlays' });
   return { film: { ...film, scenes, overlays, duration: total, frames: start, bpm }, warnings };
 }
